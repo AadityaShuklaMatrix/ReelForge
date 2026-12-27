@@ -1,0 +1,134 @@
+name: Generate Reel
+
+on:
+  workflow_dispatch:
+    inputs:
+      template:
+        description: "Template path (e.g. templates/cinema_tech_expose_v2.json)"
+        required: true
+        default: "templates/cinema_tech_expose_v2.json"
+        type: string
+      topic:
+        description: "Topic for the new Reel"
+        required: true
+        type: string
+      job_id:
+        description: "Optional job id slug"
+        required: false
+        default: ""
+        type: string
+      mode:
+        description: "Render speed / output mode"
+        required: true
+        default: "draft"
+        type: choice
+        options:
+          - stills-only
+          - draft
+          - full
+      tts_provider:
+        description: "Voiceover engine (auto falls back to $0 Edge Neural on rate limit)"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - edge
+          - gemini
+      tweak:
+        description: "Optional extra creative notes"
+        required: false
+        default: ""
+        type: string
+      skip_qa:
+        description: "Skip Layer-2 Vision QA"
+        required: false
+        default: false
+        type: boolean
+  repository_dispatch:
+    types: [reelforge-generate]
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
+      REELFORGE_DAILY_USD_CAP: ${{ vars.REELFORGE_DAILY_USD_CAP || '2.00' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg & headless browser system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
+          sudo apt-get install -y ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache Remotion node_modules & bundled Chromium
+        id: cache-remotion
+        uses: actions/cache@v4
+        with:
+          path: remotion/node_modules
+          key: remotion-full-${{ runner.os }}-${{ hashFiles('remotion/package.json') }}
+
+      - name: Install Remotion & ensure Chromium
+        if: steps.cache-remotion.outputs.cache-hit != 'true'
+        working-directory: remotion
+        run: |
+          npm install --no-audit --no-fund
+          npx remotion browser ensure
+
+      - name: Cache Remotion Webpack bundle
+        uses: actions/cache@v4
+        with:
+          path: remotion/.bundle_cache
+          key: remotion-bundle-${{ runner.os }}-${{ hashFiles('remotion/src/**', 'remotion/public/fonts/**', 'remotion/package.json') }}
+          restore-keys: |
+            remotion-bundle-${{ runner.os }}-
+
+      - name: Generate Reel
+        shell: bash
+        env:
+          INPUT_TEMPLATE: ${{ github.event.inputs.template || github.event.client_payload.template }}
+          INPUT_TOPIC: ${{ github.event.inputs.topic || github.event.client_payload.topic }}
+          INPUT_JOB_ID: ${{ github.event.inputs.job_id || github.event.client_payload.job_id }}
+          INPUT_MODE: ${{ github.event.inputs.mode || github.event.client_payload.mode || 'full' }}
+          INPUT_TTS: ${{ github.event.inputs.tts_provider || github.event.client_payload.tts_provider || 'auto' }}
+          INPUT_TWEAK: ${{ github.event.inputs.tweak || github.event.client_payload.tweak }}
+          INPUT_SKIP_QA: ${{ github.event.inputs.skip_qa || github.event.client_payload.skip_qa }}
+        run: |
+          ARGS=(--template "$INPUT_TEMPLATE" --topic "$INPUT_TOPIC" --tts-provider "$INPUT_TTS" --concurrency 6)
+          if [ -n "$INPUT_JOB_ID" ]; then ARGS+=(--job-id "$INPUT_JOB_ID"); fi
+          if [ -n "$INPUT_TWEAK" ]; then ARGS+=(--tweak "$INPUT_TWEAK"); fi
+          if [ "$INPUT_MODE" = "stills-only" ]; then ARGS+=(--stills-only); fi
+          if [ "$INPUT_MODE" = "draft" ]; then ARGS+=(--draft); fi
+          if [ "$INPUT_SKIP_QA" = "true" ]; then ARGS+=(--skip-qa); fi
+          python -m runner.run_local make "${ARGS[@]}"
+
+      - name: Upload rendered video, QA contact sheet & report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelforge-output-${{ github.run_number }}
+          path: |
+            work/*/exports/*.mp4
+            work/*/exports/stills_grid.jpg
+            work/*/result.json
+            work/*/storyboard.json
+            work/last_rate_limit.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,95 @@
+name: Analyze Reference Reel
+
+on:
+  workflow_dispatch:
+    inputs:
+      reel_url:
+        description: "Instagram Reel or YouTube Short URL"
+        required: true
+        type: string
+      template_id:
+        description: "Optional template slug (e.g. my_doc_style)"
+        required: false
+        default: ""
+        type: string
+      notes:
+        description: "Optional focus notes (e.g. learn hook, typography, pacing)"
+        required: false
+        default: ""
+        type: string
+      commit_template:
+        description: "Auto-commit extracted templates/<id>.json back to main"
+        required: false
+        default: false
+        type: boolean
+  repository_dispatch:
+    types: [reelforge-analyze]
+
+permissions:
+  contents: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      REELFORGE_DAILY_USD_CAP: ${{ vars.REELFORGE_DAILY_USD_CAP || '2.00' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write optional Instagram cookies
+        if: ${{ secrets.IG_COOKIES != '' }}
+        shell: bash
+        run: |
+          printf '%s\n' "$IG_COOKIES_RAW" > /tmp/ig_cookies.txt
+          echo "IG_COOKIES_FILE=/tmp/ig_cookies.txt" >> "$GITHUB_ENV"
+        env:
+          IG_COOKIES_RAW: ${{ secrets.IG_COOKIES }}
+
+      - name: Run Observe-First Analyzer
+        shell: bash
+        env:
+          INPUT_URL: ${{ github.event.inputs.reel_url || github.event.client_payload.reel_url }}
+          INPUT_ID: ${{ github.event.inputs.template_id || github.event.client_payload.template_id }}
+          INPUT_NOTES: ${{ github.event.inputs.notes || github.event.client_payload.notes }}
+        run: |
+          ARGS=(--url "$INPUT_URL")
+          if [ -n "$INPUT_ID" ]; then ARGS+=(--id "$INPUT_ID"); fi
+          if [ -n "$INPUT_NOTES" ]; then ARGS+=(--notes "$INPUT_NOTES"); fi
+          python -m runner.run_local analyze "${ARGS[@]}"
+
+      - name: Commit new template to repo (optional)
+        if: ${{ github.event.inputs.commit_template == 'true' }}
+        shell: bash
+        run: |
+          git config user.name "reelforge-bot"
+          git config user.email "reelforge-bot@users.noreply.github.com"
+          git add templates/*.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Add analyzed template via GitHub Actions"
+            git push
+          fi
+
+      - name: Upload extracted template & analysis metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelforge-template-${{ github.run_number }}
+          path: |
+            templates/*.json
+            work/cache/analyze_meta/*.json
+            work/last_rate_limit.json
+          if-no-files-found: ignore
+          retention-days: 14

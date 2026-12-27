@@ -72,9 +72,10 @@ def load_env_value(key_name: str) -> str:
     here = Path(__file__).resolve()
     candidates = [
         here.parents[1] / ".env",       # projects/reelforge/.env
-        here.parents[3] / ".env",       # VideoStudio/.env
         Path.cwd() / ".env",
     ]
+    if len(here.parents) > 3:
+        candidates.insert(1, here.parents[3] / ".env")  # optional parent VideoStudio/.env
     for env_path in candidates:
         if not env_path.exists():
             continue
