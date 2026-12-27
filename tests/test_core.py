@@ -276,6 +276,13 @@ def test_rate_limit_guard_gemini_and_stock() -> None:
         assert pix_blocked, "Pixabay should pause when X-RateLimit-Remaining reaches 0"
 
 
+def test_edge_backup_voice_map() -> None:
+    from runner.audio import EDGE_VOICE_MAP
+
+    for v in ("Puck", "Kore", "Charon", "Fenrir", "Aoede"):
+        assert v in EDGE_VOICE_MAP and EDGE_VOICE_MAP[v].endswith("Neural")
+
+
 if __name__ == "__main__":
     test_ai_image_cap_enforced()
     test_user_clip_assignment_no_blind_repeat()
@@ -284,4 +291,5 @@ if __name__ == "__main__":
     test_template_roundtrip()
     test_editorial_proof_scene_defaults()
     test_rate_limit_guard_gemini_and_stock()
-    print("ALL 7 CORE TESTS PASSED!")
+    test_edge_backup_voice_map()
+    print("ALL 8 CORE TESTS PASSED!")

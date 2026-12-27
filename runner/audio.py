@@ -6,9 +6,11 @@ precisely to the spoken word timestamps.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import difflib
 import hashlib
+import inspect
 import json
 import math
 import re
@@ -26,6 +28,7 @@ from runner.gemini_client import (
     summarize_usage,
 )
 from runner.models import StoryboardJSON
+from runner.rate_limit import RateLimitExceededError
 
 FPS = 30
 SAMPLE_RATE = 48000
@@ -33,6 +36,15 @@ TAIL_END_SEC = 0.50
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUDIO_CACHE_DIR = REPO_ROOT / "work" / "cache" / "audio"
+
+# Free Microsoft Edge Neural backup voices mapped to each Gemini voice profile
+EDGE_VOICE_MAP: dict[str, str] = {
+    "Puck": "en-US-AndrewMultilingualNeural",
+    "Kore": "en-US-AvaMultilingualNeural",
+    "Charon": "en-US-ChristopherNeural",
+    "Fenrir": "en-US-BrianMultilingualNeural",
+    "Aoede": "en-US-EmmaMultilingualNeural",
+}
 
 
 def sha16(s: str) -> str:
@@ -141,6 +153,70 @@ def tts_full_script(
     usage = res.get("usage", {})
     usage_cache.write_text(json.dumps(usage, indent=2), encoding="utf-8")
     return trimmed, sig, dur, False, usage
+
+
+async def _run_edge_tts_async(full_text: str, edge_voice: str, raw_mp3: Path) -> list[dict]:
+    import edge_tts
+
+    kwargs = {}
+    if "boundary" in inspect.signature(edge_tts.Communicate.__init__).parameters:
+        kwargs["boundary"] = "WordBoundary"
+    comm = edge_tts.Communicate(full_text, edge_voice, **kwargs)
+    words: list[dict] = []
+    with raw_mp3.open("wb") as f:
+        async for chunk in comm.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                f.write(chunk["data"])
+            elif ctype == "WordBoundary":
+                txt = str(chunk.get("text", "")).strip()
+                if not txt:
+                    continue
+                s_sec = float(chunk.get("offset", 0)) / 10_000_000.0
+                d_sec = float(chunk.get("duration", 500_000)) / 10_000_000.0
+                words.append({"text": txt, "startSec": round(s_sec, 4), "endSec": round(s_sec + max(0.05, d_sec), 4)})
+    return words
+
+
+def tts_full_script_edge(
+    full_text: str,
+    voice: str,
+    tempo: float,
+    force: bool = False,
+) -> tuple[Path, str, float, bool, list[dict], str]:
+    """Free neural backup TTS via edge-tts ($0, no API key, works on Windows & Linux CI)."""
+    AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewMultilingualNeural")
+    sig = sha16(f"tts_edge|{edge_voice}|{tempo:.3f}|{full_text}")
+    trimmed = AUDIO_CACHE_DIR / f"{sig}.wav"
+    edge_words_cache = AUDIO_CACHE_DIR / f"{sig}_edge_words.json"
+
+    if not force and trimmed.exists() and trimmed.stat().st_size > 4000:
+        ew = json.loads(edge_words_cache.read_text(encoding="utf-8")) if edge_words_cache.exists() else []
+        return trimmed, sig, probe_duration(trimmed), True, ew, edge_voice
+
+    raw_mp3 = AUDIO_CACHE_DIR / f"{sig}_raw.mp3"
+    raw_words = asyncio.run(_run_edge_tts_async(full_text, edge_voice, raw_mp3))
+    if not raw_mp3.exists() or raw_mp3.stat().st_size < 1000:
+        raise RuntimeError(f"edge-tts failed to produce audio for voice '{edge_voice}'")
+
+    raw_dur = max(0.1, probe_duration(raw_mp3))
+    dur = prepare_trimmed_wav(raw_mp3, trimmed, tempo=tempo)
+    raw_mp3.unlink(missing_ok=True)
+
+    # Scale raw WordBoundary timings smoothly to the trimmed/tempo-adjusted WAV duration
+    scaled_words: list[dict] = []
+    if raw_words:
+        first_start = raw_words[0]["startSec"]
+        last_end = max(first_start + 0.1, raw_words[-1]["endSec"])
+        span = max(0.1, min(raw_dur, last_end) - first_start)
+        scale = dur / span
+        for w in raw_words:
+            ns = max(0.0, (w["startSec"] - first_start) * scale)
+            ne = min(dur, max(ns + 0.05, (w["endSec"] - first_start) * scale))
+            scaled_words.append({"text": w["text"], "startSec": round(ns, 4), "endSec": round(ne, 4)})
+    edge_words_cache.write_text(json.dumps(scaled_words, indent=2), encoding="utf-8")
+    return trimmed, sig, dur, False, scaled_words, edge_voice
 
 
 def transcribe_full_audio(
@@ -470,40 +546,91 @@ def build_audio_and_timings(
     workers: int = 3,
     force: bool = False,
     cached_audio_sig: str | None = None,
+    tts_provider: str = "auto",
 ) -> dict:
-    """Single-call TTS + Single-call Transcribe + exact scene-boundary alignment + procedural SFX."""
+    """
+    Single-call TTS + exact word alignment + procedural SFX.
+    tts_provider='auto' tries Gemini TTS first and falls back cleanly to free edge-tts
+    if Gemini TTS hits RPM/RPD/ZERO_QUOTA (while still stopping on billing/spend caps).
+    """
     voice = storyboard.audio.voice_name
     tempo = storyboard.audio.voice_tempo
     style = storyboard.audio.voice_style
+    usage_records: list[dict] = []
 
     if cached_audio_sig and (AUDIO_CACHE_DIR / f"{cached_audio_sig}.wav").exists() and (AUDIO_CACHE_DIR / f"{cached_audio_sig}_words.json").exists():
         sig = cached_audio_sig
         wav_cached = AUDIO_CACHE_DIR / f"{sig}.wav"
         dur_sec = probe_duration(wav_cached)
-        tts_hit = True
         tts_usage_p = AUDIO_CACHE_DIR / f"{sig}_tts_usage.json"
         tts_usage = json.loads(tts_usage_p.read_text(encoding="utf-8")) if tts_usage_p.exists() else {}
         tx_words = json.loads((AUDIO_CACHE_DIR / f"{sig}_words.json").read_text(encoding="utf-8"))
-        tx_hit = True
         tx_usage_p = AUDIO_CACHE_DIR / f"{sig}_tx_usage.json"
         tx_usage = json.loads(tx_usage_p.read_text(encoding="utf-8")) if tx_usage_p.exists() else {}
+        usage_records.append(summarize_usage("tts", DEFAULT_TTS_MODEL, tts_usage, cached=True))
+        usage_records.append(summarize_usage("transcribe", DEFAULT_TRANSCRIBE_MODEL, tx_usage, cached=True))
         print(f"  [audio] TTS [CACHE:{sig}] full_reel ({dur_sec:.2f}s, 0 API calls)", flush=True)
         print(f"  [audio] TX  [CACHE:{sig}] full_reel ({len(tx_words)} words, 0 API calls)", flush=True)
     else:
-        api_key = get_api_key()
         full_script = "\n".join(sc.narration.strip() for sc in storyboard.scenes)
-        wav_cached, sig, dur_sec, tts_hit, tts_usage = tts_full_script(
-            api_key=api_key,
-            full_text=full_script,
-            style=style,
-            voice=voice,
-            tempo=tempo,
-            force=force,
-        )
-        print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[NEW]  '} full_reel ({dur_sec:.2f}s, 1 API call)", flush=True)
+        edge_words: list[dict] = []
+        used_edge = False
 
-        tx_words, tx_hit, tx_usage = transcribe_full_audio(api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force)
-        print(f"  [audio] TX  {'[CACHE]' if tx_hit else '[NEW]  '} full_reel ({len(tx_words)} words, 1 API call)", flush=True)
+        if tts_provider == "edge":
+            wav_cached, sig, dur_sec, tts_hit, edge_words, edge_voice = tts_full_script_edge(
+                full_text=full_script, voice=voice, tempo=tempo, force=force
+            )
+            used_edge = True
+            usage_records.append(summarize_usage("tts_backup", f"edge-tts:{edge_voice}", {}, cached=True))
+            print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[EDGE] '} {edge_voice} ({dur_sec:.2f}s, $0)", flush=True)
+        else:
+            api_key = get_api_key()
+            try:
+                wav_cached, sig, dur_sec, tts_hit, tts_usage = tts_full_script(
+                    api_key=api_key,
+                    full_text=full_script,
+                    style=style,
+                    voice=voice,
+                    tempo=tempo,
+                    force=force,
+                )
+                usage_records.append(summarize_usage("tts", DEFAULT_TTS_MODEL, tts_usage, cached=tts_hit))
+                print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[NEW]  '} full_reel ({dur_sec:.2f}s, 1 API call)", flush=True)
+            except RateLimitExceededError as rl:
+                if tts_provider == "gemini" or rl.reason_type in ("CREDIT_OR_BILLING", "DAILY_SPEND_CAP"):
+                    raise
+                edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewMultilingualNeural")
+                print(
+                    f"  [audio] Gemini TTS paused ({rl.reason_type}, retry after {rl.retry_at_str}) "
+                    f"-> switching to free backup voice (edge-tts: {edge_voice})",
+                    flush=True,
+                )
+                wav_cached, sig, dur_sec, tts_hit, edge_words, edge_voice = tts_full_script_edge(
+                    full_text=full_script, voice=voice, tempo=tempo, force=force
+                )
+                used_edge = True
+                usage_records.append(summarize_usage("tts_backup", f"edge-tts:{edge_voice}", {}, cached=True))
+                print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[EDGE] '} {edge_voice} ({dur_sec:.2f}s, $0)", flush=True)
+
+        # Prefer exact Gemini word transcription (1 call), with automatic fallback to edge-tts WordBoundary timings
+        try:
+            api_key = get_api_key()
+            tx_words, tx_hit, tx_usage = transcribe_full_audio(
+                api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force
+            )
+            usage_records.append(summarize_usage("transcribe", DEFAULT_TRANSCRIBE_MODEL, tx_usage, cached=tx_hit))
+            print(f"  [audio] TX  {'[CACHE]' if tx_hit else '[NEW]  '} full_reel ({len(tx_words)} words, 1 API call)", flush=True)
+        except RateLimitExceededError as rl:
+            if rl.reason_type in ("CREDIT_OR_BILLING", "DAILY_SPEND_CAP") or not (used_edge and edge_words):
+                raise
+            print(
+                f"  [audio] Gemini Transcribe paused ({rl.reason_type}, retry after {rl.retry_at_str}) "
+                f"-> using edge-tts WordBoundary timings ($0)",
+                flush=True,
+            )
+            tx_words = edge_words
+            (AUDIO_CACHE_DIR / f"{sig}_words.json").write_text(json.dumps(tx_words, indent=2), encoding="utf-8")
+            usage_records.append(summarize_usage("transcribe_backup", "edge-tts:WordBoundary", {}, cached=True))
 
     scenes_meta, words_by_scene, total_frames = align_words_to_scenes(storyboard.scenes, tx_words, dur_sec)
     chunks = build_caption_chunks(
@@ -526,10 +653,7 @@ def build_audio_and_timings(
         "captionChunks": chunks,
         "voiceWav": str(voice_wav),
         "sfxWav": str(sfx_wav),
-        "usageRecords": [
-            summarize_usage("tts", DEFAULT_TTS_MODEL, tts_usage, cached=tts_hit),
-            summarize_usage("transcribe", DEFAULT_TRANSCRIBE_MODEL, tx_usage, cached=tx_hit),
-        ],
+        "usageRecords": usage_records,
     }
 
 

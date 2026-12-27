@@ -121,6 +121,7 @@ def run_make(args: argparse.Namespace) -> int:
         workers=3,
         force=args.force_audio,
         cached_audio_sig=args.cached_audio,
+        tts_provider=getattr(args, "tts_provider", "auto"),
     )
     usage_records.extend(timeline.get("usageRecords", []))
     scene_durs = {s["id"]: s["durationFrames"] / timeline["fps"] for s in timeline["scenes"]}
@@ -271,6 +272,7 @@ def run_remake(args: argparse.Namespace) -> int:
         force_audio=args.force_audio,
         reuse_storyboard=args.reuse_storyboard,
         cached_audio=args.cached_audio,
+        tts_provider=args.tts_provider,
         concurrency=args.concurrency,
     )
     print(f"  [remake] Template: {tpl_path.name} | Topic: {topic}", flush=True)
@@ -301,6 +303,7 @@ def main() -> int:
     p_mk.add_argument("--force-audio", action="store_true")
     p_mk.add_argument("--reuse-storyboard", action="store_true")
     p_mk.add_argument("--cached-audio", default=None)
+    p_mk.add_argument("--tts-provider", choices=["auto", "gemini", "edge"], default="auto")
     p_mk.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
 
     p_rm = sub.add_parser("remake", help="End-to-end blind remake from a reference URL or local MP4")
@@ -321,6 +324,7 @@ def main() -> int:
     p_rm.add_argument("--force-audio", action="store_true")
     p_rm.add_argument("--reuse-storyboard", action="store_true")
     p_rm.add_argument("--cached-audio", default=None)
+    p_rm.add_argument("--tts-provider", choices=["auto", "gemini", "edge"], default="auto")
     p_rm.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
 
     sub.add_parser("limits", help="Show active API rate-limit cooldowns, stock windows, and daily Gemini spend")
