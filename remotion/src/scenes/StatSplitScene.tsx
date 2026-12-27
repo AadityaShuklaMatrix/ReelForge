@@ -66,7 +66,8 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
                 fontSize: 52,
                 fontWeight: 900,
                 lineHeight: 1.1,
-                color: tokens.isLight ? "#111827" : "#FFFFFF",
+                color: tokens.bgIsLight ? "#111827" : "#FFFFFF",
+                textShadow: tokens.bgIsLight ? "none" : "0 6px 20px rgba(0,0,0,0.5)",
               }}
             >
               {scene.headline}
@@ -150,7 +151,8 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
                 fontSize: 40,
                 fontWeight: 800,
                 lineHeight: 1.2,
-                color: tokens.isLight ? "#111827" : "#FFFFFF",
+                color: tokens.bgIsLight ? "#111827" : "#FFFFFF",
+                textShadow: tokens.bgIsLight ? "none" : "0 6px 20px rgba(0,0,0,0.5)",
               }}
             >
               {stat.label || scene.headline}

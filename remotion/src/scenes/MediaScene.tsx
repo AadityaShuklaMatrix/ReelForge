@@ -113,7 +113,7 @@ export const MediaScene: React.FC<Props> = ({ scene, skin, palette }) => {
       ) : (
         <AbsoluteFill
           style={{
-            padding: "240px 110px 480px 70px",
+            padding: "210px 104px 660px 64px",
             display: "flex",
             justifyContent: "center",
             alignItems: "center",
@@ -167,15 +167,13 @@ export const MediaScene: React.FC<Props> = ({ scene, skin, palette }) => {
         </AbsoluteFill>
       )}
 
-      {/* Word-locked Callout Pop Badge (offset cleanly below top header if full media) */}
-      <div style={{ position: "absolute", inset: 0, transform: hasMedia ? "translateY(190px)" : "none" }}>
-        <CalloutBadge
-          callout={scene.callout}
-          triggerFrame={scene.calloutTriggerFrame}
-          skin={skin}
-          palette={palette}
-        />
-      </div>
+      {/* Center-stage Word-Locked Callout / Keycap Pop */}
+      <CalloutBadge
+        callout={scene.callout}
+        triggerFrame={scene.calloutTriggerFrame}
+        skin={skin}
+        palette={palette}
+      />
     </AbsoluteFill>
   );
 };

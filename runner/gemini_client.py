@@ -28,6 +28,34 @@ DEFAULT_TTS_MODEL = os.environ.get("REELFORGE_TTS_MODEL", "gemini-3.8-flash-lite
 DEFAULT_TRANSCRIBE_MODEL = os.environ.get("REELFORGE_TRANSCRIBE_MODEL", "gemini-transcribe-1")
 DEFAULT_IMAGE_MODEL = os.environ.get("REELFORGE_IMAGE_MODEL", "gemini-3.1-flash-lite-image")
 
+# Published Google AI Studio paid-tier rates (USD per 1M tokens)
+MODEL_RATES_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-4-hydrogen": (0.30, 2.50),
+    "gemini-3.8-flash-lite-tts": (0.50, 6.00),
+    "gemini-transcribe-1": (1.25, 7.50),
+    "gemini-3.1-flash-lite-image": (0.30, 30.00),
+}
+
+
+def summarize_usage(step: str, model: str, usage: dict | None, cached: bool = False) -> dict:
+    """Normalize a Gemini usage dict into clean token counts and estimated paid USD cost."""
+    u = usage or {}
+    in_tok = int(u.get("total_input_tokens") or u.get("prompt_token_count") or 0)
+    out_tok = int(u.get("total_output_tokens") or u.get("candidates_token_count") or 0)
+    tot_tok = int(u.get("total_tokens") or (in_tok + out_tok))
+    in_rate, out_rate = MODEL_RATES_PER_1M.get(model, (0.30, 2.50))
+    est_usd = 0.0 if cached else (in_tok * in_rate + out_tok * out_rate) / 1_000_000.0
+    return {
+        "step": step,
+        "model": model,
+        "cached": cached,
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "total_tokens": tot_tok,
+        "est_paid_usd": round(est_usd, 6),
+    }
+
 
 def load_env_value(key_name: str) -> str:
     """Read an API key from environment or nearby .env files without logging secrets."""
@@ -238,7 +266,7 @@ def generate_ai_image(
     aspect_ratio: str = "9:16",
     model: str = DEFAULT_IMAGE_MODEL,
     api_key: str | None = None,
-) -> Path:
+) -> tuple[Path, dict]:
     """Generate a vertical 9:16 hero image using Gemini Image (Nano Banana 2 Lite by default)."""
     payload = {
         "model": model,
@@ -262,4 +290,4 @@ def generate_ai_image(
         raise RuntimeError(f"No image data returned from {model}: {str(resp)[:400]}")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(base64.b64decode(img_b64))
-    return out_path
+    return out_path, resp.get("usage", {})

@@ -33,12 +33,14 @@ WRITING & VISUAL RULES:
 - Spell out numbers and symbols naturally in `narration` for clean TTS (e.g., "three trillion dollars", "ninety four percent", "ten times faster"), while keeping short punchy symbols in `headline` and `stat_data.big_value` (e.g., "$3T", "94%", "10X").
 - Scene `id`s must be lowercase snake_case: start with 'hook', then 'scene_1', 'scene_2', ..., end with 'cta'.
 - Keep `headline` <= 42 characters and `subtext` <= 32 characters so nothing ever clips on 9:16 screens.
-- For `callout`: `trigger_keyword` MUST be a real single lowercase word that actually appears in that scene's `narration`.
+- For `callout`:
+  - `label`: short punchy 2-4 word badge OR exact keyboard shortcut (e.g. 'CTRL + SHIFT + T', 'CMD + K', 'TAB TO SEARCH', '10X FASTER').
+  - `trigger_keyword`: MUST be the FIRST real lowercase word spoken when that shortcut/tool/reveal starts in `narration` (for example: for "Press control shift T to revive closed tabs" with label "CTRL + SHIFT + T", set `trigger_keyword` to "control" — NEVER a later word like "revive"!).
 - MEDIA SOURCE BUDGETING:
   - Prefer `motion_graphic` for 'hook', 'stat_split', and 'cta' (fast, crisp, $0).
   - Use `ai_image` ONLY for up to MAX_AI_IMAGES most visually dramatic hero scenes (write vivid vertical 9:16 editorial/cinematic prompts with NO text inside the image!).
-  - Use `stock_video` (2-4 word concrete Pexels search query) or `motion_graphic` for other scenes.
-  - If USER_CLIPS are provided, assign them to `user_clip` scenes using their exact filename in `media_query`.
+  - Use `stock_video` (2-4 word concrete visual search query for Pixabay/Coverr/Openverse/Wikimedia) or `motion_graphic` for other scenes. Give every `stock_video` scene a DIFFERENT search query so no two scenes ever show the same footage!
+  - If USER_CLIPS are provided, assign each unique clip filename to at most ONE scene unless a clip is long enough for multiple cuts; NEVER repeat the same short clip across scenes!
 - Keep total scene count between 4 and 7 scenes so total duration matches the template's target duration cleanly.
 """
 
@@ -47,24 +49,30 @@ def enforce_budget_and_consistency(
     sb: StoryboardJSON,
     max_ai_images: int,
     user_clips: list[Path],
-    has_pexels: bool,
+    has_stock: bool = True,
 ) -> StoryboardJSON:
-    """Deterministically enforce AI image cap, required nested fields, and user clip mapping."""
-    # Map user clips if supplied
+    """Deterministically enforce AI image cap, required nested fields, and non-repeating user clip mapping."""
     user_clip_names = [p.name for p in user_clips]
     if user_clip_names:
         assigned = 0
+        used_names: set[str] = set()
         for sc in sb.scenes:
             if sc.media_source == "user_clip":
-                if not sc.media_query or sc.media_query not in user_clip_names:
-                    sc.media_query = user_clip_names[assigned % len(user_clip_names)]
+                chosen = sc.media_query if sc.media_query in user_clip_names else user_clip_names[assigned % len(user_clip_names)]
+                if chosen in used_names and len(user_clip_names) == 1:
+                    # Avoid assigning a single clip to multiple scenes blindly; let fresh stock/motion fill the rest
+                    sc.media_source = "stock_video" if has_stock else "motion_graphic"
+                    sc.media_query = sc.headline[:28]
+                    continue
+                sc.media_query = chosen
+                used_names.add(chosen)
                 assigned += 1
-        # If model forgot to use supplied clips, attach them to middle scenes
+        # If model forgot to use supplied clips, attach each supplied clip once to a middle scene
         if assigned == 0:
             for sc in sb.scenes:
                 if sc.type in ("media", "framed_showcase"):
                     sc.media_source = "user_clip"
-                    sc.media_query = user_clip_names[assigned % len(user_clip_names)]
+                    sc.media_query = user_clip_names[assigned]
                     assigned += 1
                     if assigned >= len(user_clip_names):
                         break
@@ -75,25 +83,10 @@ def enforce_budget_and_consistency(
         if sc.media_source == "ai_image":
             ai_count += 1
             if ai_count > max_ai_images:
-                sc.media_source = "stock_video" if has_pexels else "motion_graphic"
+                sc.media_source = "stock_video" if has_stock else "motion_graphic"
                 if sc.media_source == "stock_video" and sc.media_query:
-                    # Shorten verbose art prompt to a clean 3-word stock query
                     words = [w for w in re.findall(r"[A-Za-z]+", sc.media_query) if len(w) > 3]
                     sc.media_query = " ".join(words[:3]) or sb.topic[:28]
-
-    # Ensure stock_video falls back cleanly if no Pexels key and AI cap allows 1 more, else motion_graphic
-    if not has_pexels:
-        for sc in sb.scenes:
-            if sc.media_source == "stock_video":
-                if ai_count < max_ai_images and sc.type in ("media", "framed_showcase"):
-                    sc.media_source = "ai_image"
-                    sc.media_query = (
-                        f"Vertical 9:16 high-contrast cinematic editorial visual illustrating: "
-                        f"{sc.media_query or sc.headline}. Dramatic lighting, clean composition, no text, no watermarks."
-                    )
-                    ai_count += 1
-                else:
-                    sc.media_source = "motion_graphic"
 
     # Guarantee required sub-objects for stat_split & framed_showcase
     for sc in sb.scenes:
@@ -102,7 +95,6 @@ def enforce_budget_and_consistency(
         if sc.type == "framed_showcase" and sc.frame_data is None:
             from runner.models import FrameDataSpec
             sc.frame_data = FrameDataSpec(frame_kind="news_card", url_or_source=sb.title[:28])
-        # Sanitize scene id
         sc.id = re.sub(r"[^a-z0-9_]+", "_", sc.id.lower()).strip("_") or "scene"
 
     return sb
@@ -120,7 +112,8 @@ def plan_storyboard(
 ) -> tuple[StoryboardJSON, dict]:
     t0 = time.time()
     clips = user_clips or []
-    has_pexels = bool(load_env_value("PEXELS_API_KEY"))
+    # Free stock is always available via keyless Openverse/Wikimedia (+ optional Pixabay/Coverr video keys)
+    has_stock = True
 
     if not job_id:
         slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_")[:24] or "reel"
@@ -128,7 +121,7 @@ def plan_storyboard(
         job_id = f"{slug}_{short_h}"
 
     clip_info = (
-        "USER_CLIPS available (use these exact filenames with media_source='user_clip'): "
+        "USER_CLIPS available (use each filename AT MOST ONCE with media_source='user_clip'): "
         + ", ".join(p.name for p in clips)
         if clips
         else "USER_CLIPS: none"
@@ -137,7 +130,7 @@ def plan_storyboard(
         f"JOB_ID: {job_id}\n"
         f"NEW TOPIC: {topic}\n"
         f"MAX_AI_IMAGES: {max_ai_images}\n"
-        f"PEXELS_STOCK_AVAILABLE: {'yes' if has_pexels else 'no (use ai_image up to MAX_AI_IMAGES and motion_graphic for the rest)'}\n"
+        "FREE_STOCK_AVAILABLE: yes (Pixabay/Coverr/Openverse/Wikimedia — provide concrete 2-4 word visual queries, unique per scene)\n"
         f"{clip_info}\n"
         f"EXTRA TWEAK NOTES: {tweak_notes.strip() or '(none)'}\n\n"
         "TEMPLATE JSON:\n"
@@ -155,7 +148,7 @@ def plan_storyboard(
     sb.job_id = job_id
     sb.template_id = template.id
     sb.topic = topic
-    sb = enforce_budget_and_consistency(sb, max_ai_images=max_ai_images, user_clips=clips, has_pexels=has_pexels)
+    sb = enforce_budget_and_consistency(sb, max_ai_images=max_ai_images, user_clips=clips, has_stock=has_stock)
 
     if out_path:
         out_path.parent.mkdir(parents=True, exist_ok=True)

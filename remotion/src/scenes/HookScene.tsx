@@ -23,7 +23,7 @@ export const HookScene: React.FC<Props> = ({ scene, skin, palette }) => {
   const hasMedia = scene.media.kind !== "none" && scene.media.src;
   const pillBg = palette.accent_color || "#FFD60A";
   const pillFg = contrastTextOn(pillBg);
-  const titleInk = hasMedia ? "#FFFFFF" : tokens.isLight ? "#111827" : palette.text_color || "#FFFFFF";
+  const titleInk = hasMedia ? "#FFFFFF" : tokens.bgIsLight ? "#111827" : "#FFFFFF";
 
   return (
     <AbsoluteFill>
@@ -99,7 +99,7 @@ export const HookScene: React.FC<Props> = ({ scene, skin, palette }) => {
             fontWeight: 900,
             lineHeight: 1.06,
             color: titleInk,
-            textShadow: hasMedia || !tokens.isLight ? "0 10px 32px rgba(0,0,0,0.65)" : "4px 4px 0 rgba(255,255,255,0.6)",
+            textShadow: hasMedia || !tokens.bgIsLight ? "0 10px 32px rgba(0,0,0,0.65)" : "4px 4px 0 rgba(255,255,255,0.6)",
             maxWidth: "100%",
             wordBreak: "break-word",
           }}

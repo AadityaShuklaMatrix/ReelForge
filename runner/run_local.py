@@ -17,6 +17,7 @@ from pathlib import Path
 
 from runner.analyze import analyze_video
 from runner.audio import build_audio_and_timings, mix_final_video
+from runner.gemini_client import DEFAULT_LLM_MODEL, summarize_usage
 from runner.media import prepare_all_media
 from runner.models import StoryboardJSON, TemplateJSON
 from runner.plan import plan_storyboard
@@ -83,7 +84,8 @@ def run_make(args: argparse.Namespace) -> int:
     user_clips = [Path(c).resolve() for c in (args.clips or [])]
 
     # 1. Storyboard planning
-    sb, _ = plan_storyboard(
+    usage_records: list[dict] = []
+    sb, plan_usage = plan_storyboard(
         template=template,
         topic=args.topic,
         job_id=args.job_id,
@@ -91,19 +93,22 @@ def run_make(args: argparse.Namespace) -> int:
         max_ai_images=args.max_ai_images,
         tweak_notes=args.tweak,
     )
+    usage_records.append(summarize_usage("plan", DEFAULT_LLM_MODEL, plan_usage))
     job_dir = WORK_DIR / sb.job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     sb_path = job_dir / "storyboard.json"
     sb_path.write_text(sb.model_dump_json(indent=2), encoding="utf-8")
 
-    # 2. Parallel Audio + Exact Word Timings + SFX
+    # 2. Audio + Exact Word Timings + SFX
     print("\n[Step 2/5] Audio TTS + Word Timings + SFX...", flush=True)
     timeline = build_audio_and_timings(sb, job_dir=job_dir, workers=3, force=args.force_audio)
+    usage_records.extend(timeline.get("usageRecords", []))
     scene_durs = {s["id"]: s["durationFrames"] / timeline["fps"] for s in timeline["scenes"]}
 
     # 3. Parallel Media Prep & Pre-Baking
     print("\n[Step 3/5] Preparing & Pre-Baking Scene Media...", flush=True)
-    media_manifest = prepare_all_media(sb, scene_durations=scene_durs, user_clips=user_clips, workers=4)
+    media_manifest, media_usage = prepare_all_media(sb, scene_durations=scene_durs, user_clips=user_clips, workers=4)
+    usage_records.extend(media_usage)
 
     props_path = job_dir / "render_props.json"
     payload = build_render_payload(sb, timeline, media_manifest)
@@ -130,7 +135,8 @@ def run_make(args: argparse.Namespace) -> int:
         run_remotion_node(props_path, exports_dir, stills_only=True, concurrency=args.concurrency)
         grid_jpg = exports_dir / "stills_grid.jpg"
         print("  [qa] Running Layer-2 Vision QA on 6-frame contact sheet...", flush=True)
-        qa_res, _ = run_contact_sheet_qa(grid_jpg, topic=sb.topic, hook_pattern=template.hook_strategy.pattern)
+        qa_res, qa_usage = run_contact_sheet_qa(grid_jpg, topic=sb.topic, hook_pattern=template.hook_strategy.pattern)
+        usage_records.append(summarize_usage("vision_qa", DEFAULT_LLM_MODEL, qa_usage))
         qa_report = qa_res.model_dump()
         print(f"  [qa] passed={qa_res.passed} score={qa_res.score}/10 | hook: {qa_res.hook_strength}", flush=True)
         if not qa_res.passed and qa_res.patch:
@@ -162,6 +168,11 @@ def run_make(args: argparse.Namespace) -> int:
     )
 
     tech_qa = check_final_mp4(final_mp4, expected_sec=timeline["totalDurationSec"])
+    total_tokens = sum(r["total_tokens"] for r in usage_records)
+    total_input = sum(r["input_tokens"] for r in usage_records)
+    total_output = sum(r["output_tokens"] for r in usage_records)
+    total_est_usd = round(sum(r["est_paid_usd"] for r in usage_records), 6)
+
     summary = {
         "job_id": sb.job_id,
         "template_id": sb.template_id,
@@ -171,6 +182,13 @@ def run_make(args: argparse.Namespace) -> int:
         "hashtags": sb.hashtags,
         "final_mp4": str(final_mp4),
         "stills_grid": str(exports_dir / "stills_grid.jpg"),
+        "usage_and_cost": {
+            "total_input_tokens": total_input,
+            "total_output_tokens": total_output,
+            "total_tokens": total_tokens,
+            "est_paid_usd": total_est_usd,
+            "steps": usage_records,
+        },
         "layer1_tech_qa": tech_qa,
         "layer2_vision_qa": qa_report,
         "elapsed_sec": round(time.time() - t0, 1),
@@ -180,6 +198,7 @@ def run_make(args: argparse.Namespace) -> int:
     print("\n================ REELFORGE DONE ================")
     print(f"  MP4:      {final_mp4}")
     print(f"  QA Grid:  {exports_dir / 'stills_grid.jpg'}")
+    print(f"  Tokens:   {total_tokens:,} ({total_input:,} in / {total_output:,} out) | Est. Paid Cost: ${total_est_usd:.4f}")
     print(f"  Tech QA:  passed={tech_qa['passed']} | {tech_qa.get('duration_sec')}s | {tech_qa.get('size_mb')} MB | {tech_qa.get('mean_volume_db')} dB")
     if qa_report:
         print(f"  VisionQA: passed={qa_report['passed']} | score={qa_report['score']}/10")
@@ -209,7 +228,7 @@ def main() -> int:
     p_mk.add_argument("--draft", action="store_true")
     p_mk.add_argument("--skip-qa", action="store_true")
     p_mk.add_argument("--force-audio", action="store_true")
-    p_mk.add_argument("--concurrency", type=int, default=6)
+    p_mk.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
 
     args = parser.parse_args()
     if args.cmd == "analyze":

@@ -54,11 +54,11 @@ export const FramedShowcaseScene: React.FC<Props> = ({ scene, skin, palette }) =
 
       <AbsoluteFill
         style={{
-          padding: "200px 104px 540px 64px",
+          padding: "190px 104px 620px 64px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",
-          gap: 24,
+          gap: 20,
         }}
       >
         {/* Scene Header */}
@@ -88,8 +88,8 @@ export const FramedShowcaseScene: React.FC<Props> = ({ scene, skin, palette }) =
               fontSize: 54,
               fontWeight: 900,
               lineHeight: 1.08,
-              color: tokens.isLight && !hasBlur ? "#111827" : "#FFFFFF",
-              textShadow: tokens.isLight && !hasBlur ? "none" : "0 6px 20px rgba(0,0,0,0.55)",
+              color: tokens.bgIsLight && !hasBlur ? "#111827" : "#FFFFFF",
+              textShadow: tokens.bgIsLight && !hasBlur ? "none" : "0 6px 20px rgba(0,0,0,0.55)",
             }}
           >
             {scene.headline}
@@ -145,7 +145,7 @@ export const FramedShowcaseScene: React.FC<Props> = ({ scene, skin, palette }) =
           </div>
 
           {/* Inner Content Window */}
-          <div style={{ position: "relative", width: "100%", height: 560, overflow: "hidden" }}>
+          <div style={{ position: "relative", width: "100%", height: 490, overflow: "hidden" }}>
             {hasMedia && scene.media.kind === "video" && scene.media.src ? (
               <OffthreadVideo
                 src={staticFile(scene.media.src)}

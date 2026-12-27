@@ -1,29 +1,39 @@
 """
 Milestone 1B (Part 2) — Parallel Media Acquisition & Pre-Baking.
-Handles all 4 media sources cleanly:
-  - user_clip: pre-baked short-GOP (-g 15) 1080x1920 clip + tiny blurred backdrop
-  - stock_video: free Pexels vertical video search + pre-baked short-GOP clip
-  - ai_image: Gemini Nano Banana 2 Lite (9:16) with SHA-256 cache + tiny blurred backdrop
+Handles all 4 media sources cleanly WITHOUT relying on Pexels:
+  - user_clip: smart non-overlapping timestamp slicing (-ss) when a long clip spans multiple
+    scenes, or automatic fallback to fresh stock/motion media so short clips never loop twice!
+  - stock_video: 4-tier free stock waterfall:
+      1) Pixabay Videos API (optional free PIXABAY_API_KEY)
+      2) Coverr Videos API  (optional free COVERR_API_KEY)
+      3) Openverse API      (ZERO API key, commercial-use high-res images -> Ken Burns motion)
+      4) Wikimedia Commons  (ZERO API key, real-world / tech photos -> Ken Burns motion)
+  - ai_image: Gemini Nano Banana 2 Lite (9:16) with SHA-256 cache + graceful Free-Tier fallback
   - motion_graphic: zero external assets needed
 Pre-bakes blurred backdrops in FFmpeg so Remotion never runs slow live CSS blur!
 """
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import shutil
 import subprocess
+import threading
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from runner.gemini_client import DEFAULT_IMAGE_MODEL, generate_ai_image, load_env_value
+from PIL import Image
+
+from runner.gemini_client import DEFAULT_IMAGE_MODEL, generate_ai_image, load_env_value, summarize_usage
 from runner.models import SceneSpec, StoryboardJSON
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = REPO_ROOT / "work" / "cache"
 REMOTION_PUBLIC_MEDIA = REPO_ROOT / "remotion" / "public" / "media"
+USER_AGENT = "ReelForge/1.0 (https://github.com/reelforge; open-source-video-tool)"
 
 
 def sha16(s: str) -> str:
@@ -45,10 +55,20 @@ def probe_duration(path: Path) -> float:
     return float(res.stdout.strip())
 
 
-def prebake_video_clip(src: Path, dst: Path, blur_dst: Path | None, target_sec: float, framed: bool) -> None:
-    """Transcode clip to short-GOP (-g 15) H.264 for fast Remotion seeking + optional tiny blurred backdrop."""
+def prebake_video_clip(
+    src: Path,
+    dst: Path,
+    blur_dst: Path | None,
+    target_sec: float,
+    framed: bool,
+    start_sec: float = 0.0,
+) -> None:
+    """Transcode clip slice to short-GOP (-g 15) H.264 for fast Remotion seeking + optional tiny blurred backdrop."""
     dur = max(0.5, probe_duration(src))
-    loop_args = ["-stream_loop", "-1"] if dur < target_sec + 0.5 else []
+    usable = max(0.5, dur - start_sec)
+    need_loop = usable < target_sec + 0.5
+    ss_args = ["-ss", f"{start_sec:.3f}"] if start_sec > 0.05 else []
+    loop_args = ["-stream_loop", "-1"] if need_loop else []
     scale_vf = (
         "scale=960:640:force_original_aspect_ratio=increase,crop=960:640,fps=30,format=yuv420p"
         if framed
@@ -58,7 +78,7 @@ def prebake_video_clip(src: Path, dst: Path, blur_dst: Path | None, target_sec: 
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error",
-            *loop_args, "-i", str(src),
+            *loop_args, *ss_args, "-i", str(src),
             "-t", f"{target_sec + 0.6:.3f}",
             "-an", "-vf", scale_vf,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-movflags", "+faststart",
@@ -70,7 +90,7 @@ def prebake_video_clip(src: Path, dst: Path, blur_dst: Path | None, target_sec: 
         subprocess.run(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
-                *loop_args, "-i", str(src),
+                *loop_args, *ss_args, "-i", str(src),
                 "-t", f"{target_sec + 0.6:.3f}",
                 "-an",
                 "-vf", "scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=18,fps=30,format=yuv420p",
@@ -95,86 +115,287 @@ def make_blurred_image(src_img: Path, blur_dst: Path) -> None:
     )
 
 
-def fetch_pexels_video(query: str, api_key: str) -> Path | None:
-    """Download and cache a vertical HD stock video from Pexels."""
-    q_clean = query.strip()[:60] or "abstract technology"
-    cache_dir = CACHE_DIR / "pexels"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cached = cache_dir / f"{sha16(q_clean)}.mp4"
-    if cached.exists() and cached.stat().st_size > 20_000:
-        return cached
-
-    url = (
-        "https://api.pexels.com/videos/search?"
-        + urllib.parse.urlencode({"query": q_clean, "orientation": "portrait", "per_page": 5})
-    )
-    req = urllib.request.Request(url, headers={"Authorization": api_key, "User-Agent": "ReelForge/1.0"})
+def _download_valid_image(url: str, dst: Path) -> bool:
+    """Download an image URL and verify it opens cleanly as RGB JPEG/PNG with decent resolution."""
     try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+        if len(raw) < 12_000:
+            return False
+        img = Image.open(io.BytesIO(raw))
+        w, h = img.size
+        if min(w, h) < 400:
+            return False
+        img = img.convert("RGB")
+        # Resize very large photos down to <= 1600px on longest side for fast Remotion decoding
+        if max(w, h) > 1600:
+            img.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        img.save(dst, format="JPEG", quality=90)
+        return True
+    except Exception:
+        return False
+
+
+def fetch_pixabay_video(query: str, api_key: str, used_urls: set[str], lock: threading.Lock) -> Path | None:
+    """Tier 1: Free Pixabay Videos API (optional PIXABAY_API_KEY)."""
+    q_clean = query.strip()[:60] or "abstract technology"
+    cache_dir = CACHE_DIR / "stock_pixabay"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
+        {"key": api_key, "q": q_clean, "per_page": 8, "safesearch": "true"}
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=18) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
-        print(f"  [media] Pexels lookup failed for '{q_clean}': {e}", flush=True)
+        print(f"  [media] Pixabay lookup failed for '{q_clean}': {e}", flush=True)
         return None
 
-    for vid in data.get("videos", []):
-        files = sorted(
-            vid.get("video_files", []),
-            key=lambda f: abs((f.get("height") or 0) - 1280),
-        )
-        for vf in files:
-            link = vf.get("link")
-            if link and vf.get("file_type") == "video/mp4":
-                try:
-                    dl_req = urllib.request.Request(link, headers={"User-Agent": "ReelForge/1.0"})
-                    with urllib.request.urlopen(dl_req, timeout=45) as dl_resp:
-                        cached.write_bytes(dl_resp.read())
-                    return cached
-                except Exception as e:
-                    print(f"  [media] Pexels download failed: {e}", flush=True)
-                    continue
+    for hit in data.get("hits", []):
+        vids = hit.get("videos", {})
+        chosen = vids.get("medium") or vids.get("large") or vids.get("small")
+        link = (chosen or {}).get("url")
+        if not link:
+            continue
+        with lock:
+            if link in used_urls:
+                continue
+            used_urls.add(link)
+        cached = cache_dir / f"{sha16(link)}.mp4"
+        if cached.exists() and cached.stat().st_size > 20_000:
+            return cached
+        try:
+            dl_req = urllib.request.Request(link, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(dl_req, timeout=40) as dl_resp:
+                cached.write_bytes(dl_resp.read())
+            if cached.stat().st_size > 20_000:
+                return cached
+        except Exception as e:
+            print(f"  [media] Pixabay download failed: {e}", flush=True)
+            continue
     return None
+
+
+def fetch_coverr_video(query: str, api_key: str, used_urls: set[str], lock: threading.Lock) -> Path | None:
+    """Tier 2: Free Coverr Videos API (optional COVERR_API_KEY)."""
+    q_clean = query.strip()[:60] or "technology"
+    cache_dir = CACHE_DIR / "stock_coverr"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    url = "https://api.coverr.co/videos?" + urllib.parse.urlencode(
+        {"query": q_clean, "page_size": 6, "urls": "true", "api_key": api_key}
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=18) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"  [media] Coverr lookup failed for '{q_clean}': {e}", flush=True)
+        return None
+
+    for hit in data.get("hits", []):
+        urls = hit.get("urls") or {}
+        link = urls.get("mp4_download") or urls.get("mp4")
+        if not link:
+            continue
+        with lock:
+            if link in used_urls:
+                continue
+            used_urls.add(link)
+        cached = cache_dir / f"{sha16(link)}.mp4"
+        if cached.exists() and cached.stat().st_size > 20_000:
+            return cached
+        try:
+            dl_req = urllib.request.Request(link, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(dl_req, timeout=40) as dl_resp:
+                cached.write_bytes(dl_resp.read())
+            if cached.stat().st_size > 20_000:
+                return cached
+        except Exception:
+            continue
+    return None
+
+
+def fetch_openverse_image(query: str, used_urls: set[str], lock: threading.Lock) -> Path | None:
+    """Tier 3 (ZERO API KEY): Openverse openly licensed commercial-use high-res photos."""
+    q_clean = query.strip()[:60] or "modern workspace"
+    cache_dir = CACHE_DIR / "stock_openverse"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode(
+        {"q": q_clean, "license_type": "commercial", "page_size": 10}
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"  [media] Openverse lookup failed for '{q_clean}': {e}", flush=True)
+        return None
+
+    for item in data.get("results", []):
+        img_url = item.get("url")
+        if not img_url or not img_url.lower().startswith("http"):
+            continue
+        if (item.get("width") or 800) < 500 or (item.get("height") or 800) < 400:
+            continue
+        with lock:
+            if img_url in used_urls:
+                continue
+            used_urls.add(img_url)
+        cached = cache_dir / f"{sha16(img_url)}.jpg"
+        if cached.exists() and cached.stat().st_size > 12_000:
+            return cached
+        if _download_valid_image(img_url, cached):
+            return cached
+    return None
+
+
+def fetch_wikimedia_image(query: str, used_urls: set[str], lock: threading.Lock) -> Path | None:
+    """Tier 4 (ZERO API KEY): Wikimedia Commons photo search fallback."""
+    q_clean = query.strip()[:60] or "computer technology"
+    cache_dir = CACHE_DIR / "stock_wikimedia"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+        {
+            "action": "query",
+            "generator": "search",
+            "gsrnamespace": "6",
+            "gsrsearch": q_clean,
+            "gsrlimit": "8",
+            "prop": "imageinfo",
+            "iiprop": "url|mime|size",
+            "iiurlwidth": "1280",
+            "format": "json",
+        }
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"  [media] Wikimedia lookup failed for '{q_clean}': {e}", flush=True)
+        return None
+
+    pages = (data.get("query") or {}).get("pages") or {}
+    for page in pages.values():
+        infos = page.get("imageinfo") or []
+        if not infos:
+            continue
+        info = infos[0]
+        mime = str(info.get("mime", "")).lower()
+        if mime not in ("image/jpeg", "image/png", "image/webp"):
+            continue
+        img_url = info.get("thumburl") or info.get("url")
+        if not img_url:
+            continue
+        with lock:
+            if img_url in used_urls:
+                continue
+            used_urls.add(img_url)
+        cached = cache_dir / f"{sha16(img_url)}.jpg"
+        if cached.exists() and cached.stat().st_size > 12_000:
+            return cached
+        if _download_valid_image(img_url, cached):
+            return cached
+    return None
+
+
+def fetch_free_stock(
+    query: str,
+    pixabay_key: str,
+    coverr_key: str,
+    used_urls: set[str],
+    lock: threading.Lock,
+) -> tuple[str, Path] | None:
+    """Try free stock video APIs first (if keyed), then keyless Openverse & Wikimedia photos."""
+    if pixabay_key:
+        vid = fetch_pixabay_video(query, pixabay_key, used_urls, lock)
+        if vid:
+            return "video", vid
+    if coverr_key:
+        vid = fetch_coverr_video(query, coverr_key, used_urls, lock)
+        if vid:
+            return "video", vid
+    img = fetch_openverse_image(query, used_urls, lock)
+    if img:
+        return "image", img
+    img = fetch_wikimedia_image(query, used_urls, lock)
+    if img:
+        return "image", img
+    return None
+
+
+def _stage_media_asset(
+    kind: str,
+    raw_path: Path,
+    scene: SceneSpec,
+    stage_dir: Path,
+    rel_prefix: str,
+    target_sec: float,
+    framed: bool,
+    start_sec: float = 0.0,
+) -> dict:
+    if kind == "video":
+        dst = stage_dir / f"{scene.id}.mp4"
+        blur_dst = (stage_dir / f"{scene.id}_blur.mp4") if framed else None
+        prebake_video_clip(raw_path, dst, blur_dst, target_sec=target_sec, framed=framed, start_sec=start_sec)
+        return {
+            "kind": "video",
+            "src": f"{rel_prefix}/{dst.name}",
+            "blurSrc": f"{rel_prefix}/{blur_dst.name}" if blur_dst else None,
+        }
+    ext = raw_path.suffix.lower() if raw_path.suffix.lower() in (".png", ".jpg", ".jpeg") else ".jpg"
+    dst = stage_dir / f"{scene.id}{ext}"
+    shutil.copy2(raw_path, dst)
+    blur_rel = None
+    if framed:
+        blur_dst = stage_dir / f"{scene.id}_blur.jpg"
+        make_blurred_image(dst, blur_dst)
+        blur_rel = f"{rel_prefix}/{blur_dst.name}"
+    return {
+        "kind": "image",
+        "src": f"{rel_prefix}/{dst.name}",
+        "blurSrc": blur_rel,
+    }
 
 
 def prepare_scene_media(
     scene: SceneSpec,
     job_id: str,
     target_sec: float,
-    user_clips_by_name: dict[str, Path],
-    pexels_key: str,
+    user_clip_assignment: tuple[Path, float] | None,
+    pixabay_key: str,
+    coverr_key: str,
+    used_urls: set[str],
+    lock: threading.Lock,
     stage_dir: Path,
-) -> tuple[str, dict]:
+) -> tuple[str, dict, list[dict]]:
     framed = scene.type == "framed_showcase"
     rel_prefix = f"media/{job_id}"
+    usage_records: list[dict] = []
 
-    # 1. User-uploaded raw video clip
-    if scene.media_source == "user_clip":
-        src = user_clips_by_name.get(scene.media_query or "")
-        if src is None and user_clips_by_name:
-            src = next(iter(user_clips_by_name.values()))
-        if src and src.exists():
-            dst = stage_dir / f"{scene.id}.mp4"
-            blur_dst = (stage_dir / f"{scene.id}_blur.mp4") if framed else None
-            prebake_video_clip(src, dst, blur_dst, target_sec=target_sec, framed=framed)
-            return scene.id, {
-                "kind": "video",
-                "src": f"{rel_prefix}/{dst.name}",
-                "blurSrc": f"{rel_prefix}/{blur_dst.name}" if blur_dst else None,
-            }
+    # 1. User-uploaded raw video clip (already sliced to non-overlapping timestamp if reused!)
+    if scene.media_source == "user_clip" and user_clip_assignment is not None:
+        src, start_sec = user_clip_assignment
+        if src.exists():
+            info = _stage_media_asset("video", src, scene, stage_dir, rel_prefix, target_sec, framed, start_sec=start_sec)
+            return scene.id, info, usage_records
 
-    # 2. Free Pexels stock video
-    if scene.media_source == "stock_video" and pexels_key:
-        raw = fetch_pexels_video(scene.media_query or scene.headline, pexels_key)
-        if raw and raw.exists():
-            dst = stage_dir / f"{scene.id}.mp4"
-            blur_dst = (stage_dir / f"{scene.id}_blur.mp4") if framed else None
-            prebake_video_clip(raw, dst, blur_dst, target_sec=target_sec, framed=framed)
-            return scene.id, {
-                "kind": "video",
-                "src": f"{rel_prefix}/{dst.name}",
-                "blurSrc": f"{rel_prefix}/{blur_dst.name}" if blur_dst else None,
-            }
+    # 2. Free Multi-Source Stock (Pixabay / Coverr / keyless Openverse / keyless Wikimedia)
+    if scene.media_source == "stock_video":
+        found = fetch_free_stock(scene.media_query or scene.headline, pixabay_key, coverr_key, used_urls, lock)
+        if found:
+            kind, raw = found
+            info = _stage_media_asset(kind, raw, scene, stage_dir, rel_prefix, target_sec, framed)
+            return scene.id, info, usage_records
 
-    # 3. Capped AI hero image (cached by prompt hash; falls back cleanly on Free Tier limit: 0)
+    # 3. Capped AI hero image (cached by prompt hash; falls back to free stock then motion_graphic)
     if scene.media_source == "ai_image":
         prompt = (
             scene.media_query
@@ -184,42 +405,71 @@ def prepare_scene_media(
         ok = img_cache.exists() and img_cache.stat().st_size > 10_000
         if ok:
             print(f"  [media] AI image [CACHE] for '{scene.id}'", flush=True)
+            usage_records.append(summarize_usage(f"ai_image:{scene.id}", DEFAULT_IMAGE_MODEL, {}, cached=True))
         else:
             try:
                 print(f"  [media] Generating AI hero image for '{scene.id}'...", flush=True)
-                generate_ai_image(prompt=prompt, out_path=img_cache, aspect_ratio="9:16")
+                _, usage = generate_ai_image(prompt=prompt, out_path=img_cache, aspect_ratio="9:16")
+                usage_records.append(summarize_usage(f"ai_image:{scene.id}", DEFAULT_IMAGE_MODEL, usage, cached=False))
                 ok = True
             except Exception as e:
-                print(f"  [media] AI image unavailable for '{scene.id}' ({str(e)[:120]}); falling back cleanly.", flush=True)
+                print(f"  [media] AI image unavailable for '{scene.id}' ({str(e)[:120]}); trying free stock.", flush=True)
                 ok = False
         if ok:
-            dst = stage_dir / f"{scene.id}.png"
-            shutil.copy2(img_cache, dst)
-            blur_rel = None
-            if framed:
-                blur_dst = stage_dir / f"{scene.id}_blur.jpg"
-                make_blurred_image(dst, blur_dst)
-                blur_rel = f"{rel_prefix}/{blur_dst.name}"
-            return scene.id, {
-                "kind": "image",
-                "src": f"{rel_prefix}/{dst.name}",
-                "blurSrc": blur_rel,
-            }
-        # Fallback to Pexels stock if configured, else clean motion_graphic
-        if pexels_key:
-            raw = fetch_pexels_video(scene.headline, pexels_key)
-            if raw and raw.exists():
-                dst = stage_dir / f"{scene.id}.mp4"
-                blur_dst = (stage_dir / f"{scene.id}_blur.mp4") if framed else None
-                prebake_video_clip(raw, dst, blur_dst, target_sec=target_sec, framed=framed)
-                return scene.id, {
-                    "kind": "video",
-                    "src": f"{rel_prefix}/{dst.name}",
-                    "blurSrc": f"{rel_prefix}/{blur_dst.name}" if blur_dst else None,
-                }
+            info = _stage_media_asset("image", img_cache, scene, stage_dir, rel_prefix, target_sec, framed)
+            return scene.id, info, usage_records
+
+        found = fetch_free_stock(scene.headline, pixabay_key, coverr_key, used_urls, lock)
+        if found:
+            kind, raw = found
+            info = _stage_media_asset(kind, raw, scene, stage_dir, rel_prefix, target_sec, framed)
+            return scene.id, info, usage_records
 
     # 4. Pure motion graphic (0 external media)
-    return scene.id, {"kind": "none", "src": None, "blurSrc": None}
+    return scene.id, {"kind": "none", "src": None, "blurSrc": None}, usage_records
+
+
+def plan_user_clip_slices(
+    storyboard: StoryboardJSON,
+    scene_durations: dict[str, float],
+    user_clips: list[Path],
+) -> dict[str, tuple[Path, float] | None]:
+    """
+    Assign user clips WITHOUT repeating the same footage from 00:00:
+    - If a clip is used across multiple scenes AND is long enough, slice non-overlapping offsets (-ss).
+    - If a clip is too short to slice cleanly for a second scene, return None for the duplicate scene
+      so it switches to fresh stock/motion media instead of looping the exact same 3 seconds!
+    """
+    clips_map = {p.name: p for p in user_clips if p.exists()}
+    clip_durs = {p.name: probe_duration(p) for p in clips_map.values()}
+    clip_cursors: dict[str, float] = {name: 0.0 for name in clips_map}
+    assignments: dict[str, tuple[Path, float] | None] = {}
+
+    for sc in storyboard.scenes:
+        if sc.media_source != "user_clip" or not clips_map:
+            assignments[sc.id] = None
+            continue
+        name = sc.media_query if sc.media_query in clips_map else next(iter(clips_map.keys()))
+        dur = clip_durs[name]
+        cursor = clip_cursors[name]
+        need = max(2.5, scene_durations.get(sc.id, 4.5))
+        if cursor == 0.0:
+            assignments[sc.id] = (clips_map[name], 0.0)
+            clip_cursors[name] = need + 0.5
+        elif cursor + 2.5 <= dur:
+            assignments[sc.id] = (clips_map[name], round(cursor, 2))
+            clip_cursors[name] = cursor + need + 0.5
+        else:
+            # Too short to slice again without repeating the same frames -> let it fall back cleanly
+            print(
+                f"  [media] Skipping duplicate short clip '{name}' ({dur:.1f}s) on '{sc.id}' -> using fresh visual instead.",
+                flush=True,
+            )
+            sc.media_source = "stock_video"
+            if not sc.media_query or sc.media_query == name:
+                sc.media_query = sc.headline
+            assignments[sc.id] = None
+    return assignments
 
 
 def prepare_all_media(
@@ -227,17 +477,21 @@ def prepare_all_media(
     scene_durations: dict[str, float],
     user_clips: list[Path] | None = None,
     workers: int = 4,
-) -> dict[str, dict]:
+) -> tuple[dict[str, dict], list[dict]]:
     """Prepare and stage all scene media into remotion/public/media/<job_id>/ in parallel."""
     stage_dir = REMOTION_PUBLIC_MEDIA / storyboard.job_id
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
 
-    clips_map = {p.name: p for p in (user_clips or []) if p.exists()}
-    pexels_key = load_env_value("PEXELS_API_KEY")
+    pixabay_key = load_env_value("PIXABAY_API_KEY")
+    coverr_key = load_env_value("COVERR_API_KEY")
+    used_urls: set[str] = set()
+    lock = threading.Lock()
+    clip_slices = plan_user_clip_slices(storyboard, scene_durations, user_clips or [])
 
     manifest: dict[str, dict] = {}
+    all_usage: list[dict] = []
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = [
             ex.submit(
@@ -245,15 +499,19 @@ def prepare_all_media(
                 sc,
                 storyboard.job_id,
                 scene_durations.get(sc.id, 6.0),
-                clips_map,
-                pexels_key,
+                clip_slices.get(sc.id),
+                pixabay_key,
+                coverr_key,
+                used_urls,
+                lock,
                 stage_dir,
             )
             for sc in storyboard.scenes
         ]
         for fut in as_completed(futs):
-            sid, info = fut.result()
+            sid, info, u_recs = fut.result()
             manifest[sid] = info
+            all_usage.extend(u_recs)
             print(f"  [media] Ready {sid}: {info['kind']} ({info['src'] or 'motion_graphic'})", flush=True)
 
-    return manifest
+    return manifest, all_usage

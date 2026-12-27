@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from runner.audio import build_caption_chunks
+from runner.gemini_client import summarize_usage
 from runner.models import (
     AudioProfile,
     BeatOutlineItem,
@@ -95,19 +96,33 @@ def make_sample_storyboard() -> StoryboardJSON:
 
 def test_ai_image_cap_enforced() -> None:
     sb = make_sample_storyboard()
-    out = enforce_budget_and_consistency(sb, max_ai_images=2, user_clips=[], has_pexels=False)
+    out = enforce_budget_and_consistency(sb, max_ai_images=2, user_clips=[], has_stock=False)
     ai_count = sum(1 for s in out.scenes if s.media_source == "ai_image")
     assert ai_count == 2, f"Expected max 2 ai_images, got {ai_count}"
 
 
-def test_user_clip_assignment() -> None:
+def test_user_clip_assignment_no_blind_repeat() -> None:
     sb = make_sample_storyboard()
+    sb.scenes[1].media_source = "user_clip"
+    sb.scenes[1].media_query = "gameplay_clip.mp4"
+    sb.scenes[2].media_source = "user_clip"
+    sb.scenes[2].media_query = "gameplay_clip.mp4"
     out = enforce_budget_and_consistency(
-        sb, max_ai_images=1, user_clips=[Path("gameplay_clip.mp4")], has_pexels=False
+        sb, max_ai_images=1, user_clips=[Path("gameplay_clip.mp4")], has_stock=True
     )
     user_scenes = [s for s in out.scenes if s.media_source == "user_clip"]
-    assert len(user_scenes) >= 1
+    assert len(user_scenes) == 1, f"Single clip should not blindly repeat, got {len(user_scenes)}"
     assert user_scenes[0].media_query == "gameplay_clip.mp4"
+
+
+def test_usage_summary_cost() -> None:
+    rec = summarize_usage(
+        "plan",
+        "gemini-3.5-flash-lite",
+        {"total_input_tokens": 4000, "total_output_tokens": 1000, "total_tokens": 5000},
+    )
+    assert rec["total_tokens"] == 5000
+    assert abs(rec["est_paid_usd"] - 0.0037) < 1e-6
 
 
 def test_caption_chunks_no_overlaps_or_bleed() -> None:
@@ -165,7 +180,8 @@ def test_template_roundtrip() -> None:
 
 if __name__ == "__main__":
     test_ai_image_cap_enforced()
-    test_user_clip_assignment()
+    test_user_clip_assignment_no_blind_repeat()
+    test_usage_summary_cost()
     test_caption_chunks_no_overlaps_or_bleed()
     test_template_roundtrip()
-    print("ALL 4 CORE TESTS PASSED!")
+    print("ALL 5 CORE TESTS PASSED!")

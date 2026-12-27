@@ -9,11 +9,13 @@ export interface SkinTokens {
   cardBg: string;
   cardShadow: string;
   isLight: boolean;
+  bgIsLight: boolean;
   backdropPattern: "grid" | "sunburst" | "glow" | "dots";
   textStroke: string;
 }
 
 export function getSkinTokens(skin: SkinType, palette: PaletteSpec): SkinTokens {
+  const bgIsLight = hexLuminance(palette.bg_primary) > 0.45;
   switch (skin) {
     case "comic_arcade":
       return {
@@ -25,6 +27,7 @@ export function getSkinTokens(skin: SkinType, palette: PaletteSpec): SkinTokens 
         cardBg: "rgba(255, 255, 255, 0.96)",
         cardShadow: "10px 10px 0px #111827",
         isLight: true,
+        bgIsLight,
         backdropPattern: "sunburst",
         textStroke: "3px #111827",
       };
@@ -38,6 +41,7 @@ export function getSkinTokens(skin: SkinType, palette: PaletteSpec): SkinTokens 
         cardBg: "rgba(15, 23, 42, 0.88)",
         cardShadow: `0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.08)`,
         isLight: false,
+        bgIsLight,
         backdropPattern: "glow",
         textStroke: "2px rgba(0,0,0,0.85)",
       };
@@ -51,6 +55,7 @@ export function getSkinTokens(skin: SkinType, palette: PaletteSpec): SkinTokens 
         cardBg: "rgba(18, 24, 38, 0.82)",
         cardShadow: "0 28px 70px rgba(0, 0, 0, 0.50)",
         isLight: false,
+        bgIsLight,
         backdropPattern: "dots",
         textStroke: "0px transparent",
       };
@@ -65,6 +70,7 @@ export function getSkinTokens(skin: SkinType, palette: PaletteSpec): SkinTokens 
         cardBg: "rgba(13, 18, 32, 0.88)",
         cardShadow: "0 24px 64px rgba(0, 0, 0, 0.55)",
         isLight: false,
+        bgIsLight,
         backdropPattern: "grid",
         textStroke: "0px transparent",
       };

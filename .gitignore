@@ -1,6 +1,7 @@
 # Runtime artifacts & heavy media
 work/
 remotion/public/media/
+remotion/.bundle_cache/
 remotion/node_modules/
 remotion/out/
 *.mp4

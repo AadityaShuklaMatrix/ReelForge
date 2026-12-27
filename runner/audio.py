@@ -23,6 +23,7 @@ from runner.gemini_client import (
     DEFAULT_TTS_MODEL,
     call_interactions_rest,
     get_api_key,
+    summarize_usage,
 )
 from runner.models import StoryboardJSON
 
@@ -96,12 +97,14 @@ def tts_full_script(
     voice: str,
     tempo: float,
     force: bool = False,
-) -> tuple[Path, str, float, bool]:
+) -> tuple[Path, str, float, bool, dict]:
     AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     sig = sha16(f"tts_full|{DEFAULT_TTS_MODEL}|{voice}|{tempo:.3f}|{style}|{full_text}")
     trimmed = AUDIO_CACHE_DIR / f"{sig}.wav"
+    usage_cache = AUDIO_CACHE_DIR / f"{sig}_tts_usage.json"
     if not force and trimmed.exists() and trimmed.stat().st_size > 4000:
-        return trimmed, sig, probe_duration(trimmed), True
+        cached_u = json.loads(usage_cache.read_text(encoding="utf-8")) if usage_cache.exists() else {}
+        return trimmed, sig, probe_duration(trimmed), True, cached_u
 
     payload = {
         "model": DEFAULT_TTS_MODEL,
@@ -135,7 +138,9 @@ def tts_full_script(
     raw_wav.write_bytes(base64.b64decode(audio_b64))
     dur = prepare_trimmed_wav(raw_wav, trimmed, tempo=tempo)
     raw_wav.unlink(missing_ok=True)
-    return trimmed, sig, dur, False
+    usage = res.get("usage", {})
+    usage_cache.write_text(json.dumps(usage, indent=2), encoding="utf-8")
+    return trimmed, sig, dur, False, usage
 
 
 def transcribe_full_audio(
@@ -143,10 +148,12 @@ def transcribe_full_audio(
     wav_path: Path,
     wav_sig: str,
     force: bool = False,
-) -> tuple[list[dict], bool]:
+) -> tuple[list[dict], bool, dict]:
     tx_cache = AUDIO_CACHE_DIR / f"{wav_sig}_words.json"
+    usage_cache = AUDIO_CACHE_DIR / f"{wav_sig}_tx_usage.json"
     if not force and tx_cache.exists():
-        return json.loads(tx_cache.read_text(encoding="utf-8")), True
+        cached_u = json.loads(usage_cache.read_text(encoding="utf-8")) if usage_cache.exists() else {}
+        return json.loads(tx_cache.read_text(encoding="utf-8")), True, cached_u
 
     b64 = base64.b64encode(wav_path.read_bytes()).decode("utf-8")
     res = call_interactions_rest(
@@ -181,7 +188,9 @@ def transcribe_full_audio(
                     {"text": txt, "startSec": round(s_sec, 4), "endSec": round(max(e_sec, s_sec + 0.05), 4)}
                 )
     tx_cache.write_text(json.dumps(words, indent=2), encoding="utf-8")
-    return words, False
+    usage = res.get("usage", {})
+    usage_cache.write_text(json.dumps(usage, indent=2), encoding="utf-8")
+    return words, False, usage
 
 
 def _norm_tok(s: str) -> str:
@@ -290,10 +299,11 @@ def align_words_to_scenes(
             for lw in local_words:
                 tok = _norm_tok(lw["text"])
                 if kw and (kw == tok or kw in tok):
-                    callout_frame = max(10, min(df - 22, int(round(lw["startSec"] * FPS))))
+                    # Pop 3 frames early so the shortcut/callout lands right as the speaker says it
+                    callout_frame = max(4, min(df - 22, int(round(lw["startSec"] * FPS)) - 3))
                     break
             if callout_frame is None:
-                callout_frame = max(12, int(df * 0.35))
+                callout_frame = max(10, int(df * 0.28))
 
         scenes_meta.append(
             {
@@ -436,7 +446,7 @@ def build_audio_and_timings(
     style = storyboard.audio.voice_style
 
     full_script = "\n".join(sc.narration.strip() for sc in storyboard.scenes)
-    wav_cached, sig, dur_sec, tts_hit = tts_full_script(
+    wav_cached, sig, dur_sec, tts_hit, tts_usage = tts_full_script(
         api_key=api_key,
         full_text=full_script,
         style=style,
@@ -446,7 +456,7 @@ def build_audio_and_timings(
     )
     print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[NEW]  '} full_reel ({dur_sec:.2f}s, 1 API call)", flush=True)
 
-    tx_words, tx_hit = transcribe_full_audio(api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force)
+    tx_words, tx_hit, tx_usage = transcribe_full_audio(api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force)
     print(f"  [audio] TX  {'[CACHE]' if tx_hit else '[NEW]  '} full_reel ({len(tx_words)} words, 1 API call)", flush=True)
 
     scenes_meta, words_by_scene, total_frames = align_words_to_scenes(storyboard.scenes, tx_words, dur_sec)
@@ -470,6 +480,10 @@ def build_audio_and_timings(
         "captionChunks": chunks,
         "voiceWav": str(voice_wav),
         "sfxWav": str(sfx_wav),
+        "usageRecords": [
+            summarize_usage("tts", DEFAULT_TTS_MODEL, tts_usage, cached=tts_hit),
+            summarize_usage("transcribe", DEFAULT_TRANSCRIBE_MODEL, tx_usage, cached=tx_hit),
+        ],
     }
 
 
