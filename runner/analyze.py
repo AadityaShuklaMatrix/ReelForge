@@ -31,50 +31,101 @@ TEMPLATES_DIR = REPO_ROOT / "templates"
 ANALYZE_META_DIR = REPO_ROOT / "work" / "cache" / "analyze_meta"
 
 
+class ShotObservation(BaseModel):
+    time_range: str = Field(description="Approximate timestamp span, e.g. '0:00-0:04'.")
+    subject_kind: str = Field(
+        description="Free open-vocabulary label of what is shown: e.g. 'person_portrait', 'group_photo', 'article_cutout', 'website_ui', 'social_post', 'stock_ticker', 'progress_bar', 'cinematic_broll', 'text_title'."
+    )
+    layout_description: str = Field(
+        description="Concise spatial layout seen on screen, e.g. 'big uppercase first/last name flanking centered portrait + white stamp below' or 'darkened article with lit headline strip'."
+    )
+    photo_treatment: str = Field(description="e.g. 'bw_to_color', 'bw', 'full_color', 'dimmed_bg', 'framed_card', 'none'.")
+    typography_used: str = Field(description="e.g. 'heavy_condensed_allcaps + italic_serif', 'clean_sans_card', 'mono_kicker'.")
+    entities_shown: list[str] = Field(
+        default_factory=list,
+        description="Specific named people, companies, articles, or websites visibly shown in this shot (saved ONLY in analyze_meta, never inside TemplateJSON).",
+    )
+
+
 class AnalyzeBundle(BaseModel):
+    shot_log: list[ShotObservation] = Field(
+        min_length=4,
+        max_length=16,
+        description="STEP 1 (Observe First, Open Vocabulary — NO checklist!): Chronological visual breakdown of the actual shots, layouts, photos, typography, and entities seen in the video.",
+    )
     template: TemplateJSON = Field(
-        description="Reusable topic-agnostic TemplateJSON capturing ONLY style, pacing, visual layout, captions, and audio feel."
+        description="STEP 2: Reusable topic-agnostic TemplateJSON compiled faithfully from shot_log (capturing VisualGrammar, pacing, scene primitives, captions, and audio feel without topic facts)."
+    )
+    missing_capabilities: list[str] = Field(
+        default_factory=list,
+        description="Honest list of any signature visual effects in shot_log that our current scene primitives cannot faithfully reproduce (empty if well-covered).",
     )
     detected_topic: str = Field(
         description="Concise 1-sentence description of the specific topic/story covered in this reference video (saved ONLY in local metadata for blind remakes, never inside TemplateJSON)."
     )
     detected_key_points: list[str] = Field(
         default_factory=list,
-        max_length=8,
-        description="3-7 concrete facts, names, URLs, numbers, or steps mentioned in this reference video.",
+        max_length=10,
+        description="4-9 concrete facts, named people, dates, quotes, headlines, URLs, or numbers mentioned in this reference video.",
     )
 
 ANALYZE_SYSTEM_PROMPT = """You are an elite short-form video director and Reverse-Engineering analyst for Instagram Reels & YouTube Shorts.
-Watch the reference vertical video carefully (both visuals and audio/speech pacing) and extract a COMPACT, REUSABLE TemplateJSON blueprint that lets us recreate the same style, hook psychology, cut pacing, visual skin, canvas mode, caption energy, and audio profile on ANY completely different topic.
 
-CRITICAL RULES:
-1. Extract the STYLE & STRUCTURE, NEVER the specific topic facts of the reference video.
-2. Map the video's vibe cleanly to one of our 4 Remotion Theme Skins:
-   - 'editorial': crisp editorial/case-study feel (works on BOTH warm cream grid-paper light palettes AND dark moody documentary palettes!)
-   - 'bold_viral': high-contrast punchy creator style, saturated accents, big kinetic captions
-   - 'comic_arcade': bright daylight comic panels, playful thick borders, pop stickers, fun energy
-   - 'sleek_promo': clean modern Apple/SaaS dark or light aesthetic, floating browser/phone frames
-3. Choose `visual_style.canvas_mode` carefully:
-   - 'framed_paper': when the video stays on ONE unified light/grid-paper canvas and displays UI cards, screenshots, charts, social posts, checklists, and media inside neat rounded bordered cards!
-   - 'full_bleed': when clips/images fill the entire 9:16 screen edge-to-edge.
-4. Choose `caption_style.style`:
-   - 'minimal_dark_pill': compact solid dark pill (`#1A1A1A`) with crisp small white text (ideal for clean editorial/founder case studies).
-   - 'karaoke_pill' / 'box_pop' / 'bold_outline' / 'clean_minimal': for punchier creator captions.
-5. Map each beat in `pacing.beat_outline` (6 to 12 snappy beats for fast editorial Reels!) to our LEGO scene primitives:
-   - 'hook': opening 2-4s attention grabber (can include a live website card or metric!)
-   - 'checklist': progressive stacking rows (e.g. 'An app | No', 'Clever | No' OR numbered takeaways '1. ...', '2. ...')
-   - 'contrast_pivot': full-bleed jet-black pattern-interrupt question screen (e.g. 'So how does it *make money*?')
-   - 'framed_showcase': crisp website/app screenshot or product card with real brand badge
-   - 'social_post': authentic X/Twitter/LinkedIn post card with real logo, avatar, embedded screenshot, & reach banner
-   - 'hacker_news': authentic Hacker News list card with real orange Y logo & highlighted row
-   - 'youtube_proof': authentic YouTube showcase card with real red YouTube logo & real video thumbnails
-   - 'stepper': progressive STEP 1 -> STEP 2 -> STEP 3 flow boxes
-   - 'stat_split': animated Stripe-style rising revenue chart, stacked big-number blocks ('$500' + '3 hours'), or split comparison
-   - 'media': B-roll/photo visual (framed inside a card if canvas_mode='framed_paper', or full-bleed otherwise)
-   - 'search_cta': editorial CTA with live-typing rounded URL search bar
-   - 'cta': closing punchline / follow & save card
-6. Keep `id` short, lowercase snake_case (e.g. 'editorial_founder_case_study', 'bold_mythbust_listicle').
-7. Preserve any user focus notes faithfully in `user_focus_notes` and let them guide your choices.
+Follow a STRICT 2-STEP PROCESS inside one JSON response so you NEVER force a video into the wrong mold:
+
+STEP 1 — OBSERVE FIRST (`shot_log`, Open Vocabulary, NO Checklist):
+Watch the video frame-by-frame and list 6-14 distinct visual shots chronologically. Describe HONESTLY what is on screen:
+- Are REAL PEOPLE / PORTRAITS / GROUP PHOTOS shown? Do they flash from B&W to color? Are big names flanking the portrait?
+- Are REAL NEWS ARTICLES shown with dimmed paragraphs and a bright highlighted headline?
+- Are DATA BEATS shown as a monochrome scrolling stock ticker, a sleek minimal progress bar, a white SaaS line chart, or stacked boxes?
+- What is the ACTUAL background surface? Pure jet black `#000000` cinema void, warm cream graph-paper with bordered cards, dark glass, or full-bleed footage?
+- What is the ACTUAL typography? Heavy condensed ALL-CAPS + italic serif documentary type, clean Inter sans-serif, or chunky arcade display?
+- Are there SEPARATE bottom subtitle pills, OR does the on-screen editorial text carry the words itself?
+
+STEP 2 — COMPILE REUSABLE BLUEPRINT (`template` + `missing_capabilities`):
+Compile `shot_log` faithfully into `TemplateJSON` (topic-agnostic! NO specific names/facts inside `template`):
+
+A. Set the 4-Axis `visual_grammar` accurately from `shot_log`:
+   - `surface_style`:
+     * 'pure_black_cinema': jet-black `#000000` minimal documentary void (NO browser chrome, NO white SaaS cards, NO grid paper!)
+     * 'warm_grid_paper': light cream graph-paper with neat bordered cards (Starter Story / case-study style)
+     * 'dark_glass': sleek dark gradient cards
+     * 'full_bleed_footage': edge-to-edge B-roll/clips
+   - `typography_pairing`:
+     * 'condensed_serif': ultra-condensed heavy ALL-CAPS display (`TIM COOK`, `OCT 2014`) + delicate italic serif quotes (`"Among the greatest gifts..."`)
+     * 'editorial_sans': clean Inter sans-serif + serif accents
+     * 'arcade_pop': chunky comic/creator display
+   - `photo_treatment`: 'bw_to_color' | 'monochrome' | 'natural_color' | 'framed_card'
+   - `caption_mode`:
+     * 'none' or 'integrated_editorial' when the reference video has NO separate bottom subtitle pill box (cinematic/documentary reels where on-screen text/quotes carry the narrative!)
+     * 'minimal_dark_pill' ONLY when the reference video genuinely uses a compact dark subtitle pill
+     * 'karaoke_pill' for energetic creator captions
+
+B. Match `visual_style.canvas_mode` & `caption_style.style` to `visual_grammar`:
+   - For 'pure_black_cinema': set `canvas_mode='full_bleed'`, `bg_primary='#000000'`, `bg_secondary='#080808'`, `accent_color='#FFFFFF'`, and `caption_style.style='integrated_serif'` (or `'none'`). NEVER set `canvas_mode='framed_paper'` or `minimal_dark_pill` on a pure-black cinema documentary!
+   - For 'warm_grid_paper': set `canvas_mode='framed_paper'`.
+
+C. Map each beat in `pacing.beat_outline` (7 to 13 snappy beats) to the TRUE matching scene primitive:
+   - Documentary / Biographical / Expose primitives:
+     * 'portrait_flank': big uppercase words flanking a real person portrait (`TIM [photo] COOK`) + tiny mono kicker + crisp white stamp box (`GAY.`)
+     * 'editorial_split': half-screen real person/event photo + giant condensed date/number (`OCT 2014`, `1`, `2007`, `HULK HOGAN`), italic serif pull-quote, OR repeating year timeline strip (`So Peter waits.`)
+     * 'news_highlight': archival news article screenshot with dimmed body paragraphs and bright white illuminated headline strip
+     * 'portrait_trio': 3-panel portrait lineup with mystery `[?]` card that flips to reveal the final person in color
+     * 'stat_split': versatile data beat (monochrome scrolling ticker band `AAPL ▲ +2,000%`, minimal horizontal verdict bar `$140M`, animated revenue chart, OR stacked blocks — note which one in `visual_note`!)
+   - SaaS / Product / Creator Case-Study primitives (ONLY use these if the reference video ACTUALLY shows them!):
+     * 'framed_showcase': browser/app window screenshot
+     * 'social_post': X/Twitter/LinkedIn post card
+     * 'hacker_news': Hacker News front-page card
+     * 'youtube_proof': YouTube thumbnail grid
+     * 'checklist' / 'stepper' / 'search_cta'
+   - Universal primitives:
+     * 'hook': opening 2-4s attention grabber (archival B&W footage or website hero)
+     * 'contrast_pivot': full-bleed pattern-interrupt question or chapter card
+     * 'media': B-roll or archival group photo scene
+     * 'cta': closing title slam or follow/save card
+
+D. Populate `missing_capabilities` honestly if the reference video uses a signature visual element none of our primitives cover (e.g. '3d_map_zoom', 'hand_drawn_whiteboard').
+E. Keep `id` short, lowercase snake_case and preserve `user_focus_notes`.
 """
 
 
@@ -84,18 +135,18 @@ def slugify(s: str) -> str:
 
 
 def make_analysis_proxy(video_path: Path, out_mp4: Path) -> Path:
-    """Shrink large reference MP4s to a crisp 480p proxy (~1-2 MB) for 10x faster upload & lower token cost."""
+    """Shrink reference MP4s to a fast 420p @ 4fps proxy (~0.7-1.2 MB) — 2x faster upload & ~50% fewer video tokens."""
     size_mb = video_path.stat().st_size / (1024 * 1024)
-    if size_mb <= 3.0:
+    if size_mb <= 1.8:
         return video_path
-    print(f"  [analyze] Making lightweight 480p analysis proxy ({size_mb:.1f} MB -> ~1.5 MB)...", flush=True)
+    print(f"  [analyze] Making fast 420p@4fps analysis proxy ({size_mb:.1f} MB -> ~1 MB)...", flush=True)
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-i", str(video_path),
-            "-vf", "scale=480:-2,fps=10",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-            "-c:a", "aac", "-b:a", "64k", "-ac", "1",
+            "-vf", "scale=420:-2,fps=4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+            "-c:a", "aac", "-b:a", "48k", "-ac", "1",
             "-movflags", "+faststart",
             str(out_mp4),
         ],
@@ -178,12 +229,21 @@ def analyze_video_with_meta(
         "source_video": str(video_path),
         "detected_topic": bundle.detected_topic,
         "detected_key_points": bundle.detected_key_points,
+        "shot_log": [s.model_dump() for s in bundle.shot_log],
+        "missing_capabilities": bundle.missing_capabilities,
     }
     ANALYZE_META_DIR.mkdir(parents=True, exist_ok=True)
     (ANALYZE_META_DIR / f"{tpl.id}.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
     dt = time.time() - t0
-    print(f"  [analyze] DONE in {dt:.1f}s -> {target}", flush=True)
+    vg = tpl.visual_grammar
+    print(
+        f"  [analyze] DONE in {dt:.1f}s -> {target} "
+        f"(shots={len(bundle.shot_log)}, surface={vg.surface_style}, type={vg.typography_pairing}, photo={vg.photo_treatment}, caps={vg.caption_mode})",
+        flush=True,
+    )
+    if bundle.missing_capabilities:
+        print(f"  [analyze] Missing capabilities flagged: {', '.join(bundle.missing_capabilities)}", flush=True)
     if usage:
         print(f"  [analyze] Token usage: {json.dumps(usage)}", flush=True)
     return tpl, target, usage, meta

@@ -9,6 +9,7 @@ Commands:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import subprocess
 import sys
@@ -58,6 +59,7 @@ def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manif
         "topic": storyboard.topic,
         "skin": storyboard.skin,
         "canvasMode": storyboard.canvas_mode,
+        "visualGrammar": storyboard.visual_grammar.model_dump(),
         "palette": storyboard.palette.model_dump(),
         "captionStyle": storyboard.caption_style.model_dump(),
         "transitionStyle": storyboard.transition_style,
@@ -113,22 +115,33 @@ def run_make(args: argparse.Namespace) -> int:
     sb_path = job_dir / "storyboard.json"
     sb_path.write_text(sb.model_dump_json(indent=2), encoding="utf-8")
 
-    # 2. Audio + Exact Word Timings + SFX
-    print("\n[Step 2/5] Audio TTS + Word Timings + SFX...", flush=True)
-    timeline = build_audio_and_timings(
-        sb,
-        job_dir=job_dir,
-        workers=3,
-        force=args.force_audio,
-        cached_audio_sig=args.cached_audio,
-        tts_provider=getattr(args, "tts_provider", "auto"),
-    )
-    usage_records.extend(timeline.get("usageRecords", []))
-    scene_durs = {s["id"]: s["durationFrames"] / timeline["fps"] for s in timeline["scenes"]}
+    # 2 & 3 IN PARALLEL: Audio TTS + Exact Word Timings + SFX  ||  Parallel Media/Portrait/Proof Prep!
+    print("\n[Steps 2+3/5] Running Audio TTS + Media/Portrait Prep IN PARALLEL...", flush=True)
+    est_scene_durs = {
+        sc.id: max(7.5, round(len(sc.narration.split()) / 1.9 + 2.5, 1))
+        for sc in sb.scenes
+    }
+    with ThreadPoolExecutor(max_workers=2) as wave_ex:
+        fut_audio = wave_ex.submit(
+            build_audio_and_timings,
+            sb,
+            job_dir,
+            3,
+            args.force_audio,
+            args.cached_audio,
+            getattr(args, "tts_provider", "auto"),
+        )
+        fut_media = wave_ex.submit(
+            prepare_all_media,
+            sb,
+            est_scene_durs,
+            user_clips,
+            8,
+        )
+        timeline = fut_audio.result()
+        media_manifest, media_usage = fut_media.result()
 
-    # 3. Parallel Media Prep & Pre-Baking
-    print("\n[Step 3/5] Preparing & Pre-Baking Scene Media...", flush=True)
-    media_manifest, media_usage = prepare_all_media(sb, scene_durations=scene_durs, user_clips=user_clips, workers=4)
+    usage_records.extend(timeline.get("usageRecords", []))
     usage_records.extend(media_usage)
 
     props_path = job_dir / "render_props.json"
@@ -145,33 +158,44 @@ def run_make(args: argparse.Namespace) -> int:
         return 2
     print("  [preflight] PASSED (0 errors)!", flush=True)
 
-    # 5. Stills -> Optional Layer-2 Vision QA (with 1x auto-patch) -> Full Render + FFmpeg Mix
+    # 5. Stills -> Optional Layer-2 Vision QA (with 1x auto-patch) -> Optional Full/Draft Render + FFmpeg Mix
     exports_dir = job_dir / "exports"
     exports_dir.mkdir(parents=True, exist_ok=True)
+    stills_only = bool(getattr(args, "stills_only", False))
 
     qa_report = None
-    needs_fresh_stills = args.skip_qa
-    if not args.skip_qa:
-        print("\n[Step 5a] Rendering 6-still QA grid...", flush=True)
+    needs_fresh_stills = args.skip_qa and not stills_only
+    if not args.skip_qa or stills_only:
+        print("\n[Step 5a] Rendering parallel QA contact sheet...", flush=True)
         run_remotion_node(props_path, exports_dir, stills_only=True, concurrency=args.concurrency)
         grid_jpg = exports_dir / "stills_grid.jpg"
-        print("  [qa] Running Layer-2 Vision QA on 6-frame contact sheet...", flush=True)
-        qa_res, qa_usage = run_contact_sheet_qa(grid_jpg, topic=sb.topic, hook_pattern=template.hook_strategy.pattern)
-        usage_records.append(summarize_usage("vision_qa", DEFAULT_LLM_MODEL, qa_usage))
-        qa_report = qa_res.model_dump()
-        print(f"  [qa] passed={qa_res.passed} score={qa_res.score}/10 | hook: {qa_res.hook_strength}", flush=True)
-        if not qa_res.passed and qa_res.patch:
-            print(f"  [qa] Hard issue detected ({qa_res.hard_issues}); applying 1x auto-patch...", flush=True)
-            needs_fresh_stills = True
-            if qa_res.patch.caption_position:
-                payload["captionStyle"]["position"] = qa_res.patch.caption_position
-            if qa_res.patch.caption_style:
-                payload["captionStyle"]["style"] = qa_res.patch.caption_style
-            if qa_res.patch.shorten_headlines:
-                for sc in payload["scenes"]:
-                    if len(sc["headline"]) > 30:
-                        sc["headline"] = sc["headline"][:29].rstrip() + "…"
-            props_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        if not args.skip_qa:
+            print("  [qa] Running Layer-2 Vision QA on contact sheet...", flush=True)
+            qa_res, qa_usage = run_contact_sheet_qa(grid_jpg, topic=sb.topic, hook_pattern=template.hook_strategy.pattern)
+            usage_records.append(summarize_usage("vision_qa", DEFAULT_LLM_MODEL, qa_usage))
+            qa_report = qa_res.model_dump()
+            print(f"  [qa] passed={qa_res.passed} score={qa_res.score}/10 | hook: {qa_res.hook_strength}", flush=True)
+            if not qa_res.passed and qa_res.patch:
+                print(f"  [qa] Hard issue detected ({qa_res.hard_issues}); applying 1x auto-patch...", flush=True)
+                needs_fresh_stills = True
+                if qa_res.patch.caption_position:
+                    payload["captionStyle"]["position"] = qa_res.patch.caption_position
+                if qa_res.patch.caption_style:
+                    payload["captionStyle"]["style"] = qa_res.patch.caption_style
+                if qa_res.patch.shorten_headlines:
+                    for sc in payload["scenes"]:
+                        if len(sc["headline"]) > 30:
+                            sc["headline"] = sc["headline"][:29].rstrip() + "…"
+                props_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    if stills_only:
+        elapsed = round(time.time() - t0, 1)
+        print("\n================ REELFORGE STILLS PREVIEW DONE ================")
+        print(f"  QA Grid:  {exports_dir / 'stills_grid.jpg'}")
+        if qa_report:
+            print(f"  VisionQA: passed={qa_report['passed']} | score={qa_report['score']}/10")
+        print(f"  Total:    {elapsed}s (skipped MP4 render via --stills-only)")
+        return 0
 
     print("\n[Step 5b] Rendering Remotion video...", flush=True)
     run_remotion_node(props_path, exports_dir, stills_only=False, with_stills=needs_fresh_stills, draft=args.draft, concurrency=args.concurrency)
@@ -268,6 +292,7 @@ def run_remake(args: argparse.Namespace) -> int:
         tweak=combined_tweak,
         music=args.music,
         draft=args.draft,
+        stills_only=args.stills_only,
         skip_qa=args.skip_qa,
         force_audio=args.force_audio,
         reuse_storyboard=args.reuse_storyboard,
@@ -298,13 +323,14 @@ def main() -> int:
     p_mk.add_argument("--max-ai-images", type=int, default=2)
     p_mk.add_argument("--tweak", default="")
     p_mk.add_argument("--music", default=None)
-    p_mk.add_argument("--draft", action="store_true")
+    p_mk.add_argument("--draft", action="store_true", help="Ultrafast 0.5x playable MP4 (~20s) for rapid iteration")
+    p_mk.add_argument("--stills-only", action="store_true", help="Stop after 9-frame contact sheet preview (~6s) without MP4 render")
     p_mk.add_argument("--skip-qa", action="store_true")
     p_mk.add_argument("--force-audio", action="store_true")
     p_mk.add_argument("--reuse-storyboard", action="store_true")
     p_mk.add_argument("--cached-audio", default=None)
     p_mk.add_argument("--tts-provider", choices=["auto", "gemini", "edge"], default="auto")
-    p_mk.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
+    p_mk.add_argument("--concurrency", type=int, default=10 if sys.platform == "win32" else 6)
 
     p_rm = sub.add_parser("remake", help="End-to-end blind remake from a reference URL or local MP4")
     rm_src = p_rm.add_mutually_exclusive_group(required=True)
@@ -319,13 +345,14 @@ def main() -> int:
     p_rm.add_argument("--max-ai-images", type=int, default=2)
     p_rm.add_argument("--tweak", default="")
     p_rm.add_argument("--music", default=None)
-    p_rm.add_argument("--draft", action="store_true")
+    p_rm.add_argument("--draft", action="store_true", help="Ultrafast 0.5x playable MP4 (~20s) for rapid iteration")
+    p_rm.add_argument("--stills-only", action="store_true", help="Stop after 9-frame contact sheet preview (~6s) without MP4 render")
     p_rm.add_argument("--skip-qa", action="store_true")
     p_rm.add_argument("--force-audio", action="store_true")
     p_rm.add_argument("--reuse-storyboard", action="store_true")
     p_rm.add_argument("--cached-audio", default=None)
     p_rm.add_argument("--tts-provider", choices=["auto", "gemini", "edge"], default="auto")
-    p_rm.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
+    p_rm.add_argument("--concurrency", type=int, default=10 if sys.platform == "win32" else 6)
 
     sub.add_parser("limits", help="Show active API rate-limit cooldowns, stock windows, and daily Gemini spend")
 

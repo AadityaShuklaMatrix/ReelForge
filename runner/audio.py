@@ -36,11 +36,11 @@ TAIL_END_SEC = 0.50
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUDIO_CACHE_DIR = REPO_ROOT / "work" / "cache" / "audio"
 
-# Free Microsoft Edge Neural backup voices mapped to each Gemini voice profile
+# Free Microsoft Edge Neural backup voices mapped to each Gemini voice profile (all 5 verified live!)
 EDGE_VOICE_MAP: dict[str, str] = {
-    "Puck": "en-US-AndrewMultilingualNeural",
+    "Puck": "en-US-AndrewNeural",
     "Kore": "en-US-AvaMultilingualNeural",
-    "Charon": "en-US-ChristopherNeural",
+    "Charon": "en-US-GuyNeural",
     "Fenrir": "en-US-BrianMultilingualNeural",
     "Aoede": "en-US-EmmaMultilingualNeural",
 }
@@ -162,7 +162,7 @@ def tts_full_script_edge(
 ) -> tuple[Path, str, float, bool, list[dict], str]:
     """Free neural backup TTS via synchronous Edge WebSocket ($0, no API key, works on Windows & Linux CI)."""
     AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewMultilingualNeural")
+    edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewNeural")
     sig = sha16(f"tts_edge|{edge_voice}|{tempo:.3f}|{full_text}")
     trimmed = AUDIO_CACHE_DIR / f"{sig}.wav"
     edge_words_cache = AUDIO_CACHE_DIR / f"{sig}_edge_words.json"
@@ -346,16 +346,25 @@ def align_words_to_scenes(
         words_by_scene[sc.id] = local_words
 
         callout_frame = None
+        trigger_kw = ""
         if sc.callout:
-            kw = _norm_tok(sc.callout.trigger_keyword)
+            trigger_kw = sc.callout.trigger_keyword
+        elif getattr(sc, "portrait_flank_data", None) and sc.portrait_flank_data.stamp_badge:
+            trigger_kw = sc.portrait_flank_data.stamp_trigger_keyword or ""
+        elif getattr(sc, "portrait_trio_data", None):
+            trigger_kw = sc.portrait_trio_data.reveal_trigger_keyword or ""
+
+        if sc.callout or getattr(sc, "portrait_flank_data", None) or getattr(sc, "portrait_trio_data", None):
+            kw = _norm_tok(trigger_kw)
             for lw in local_words:
                 tok = _norm_tok(lw["text"])
                 if kw and (kw == tok or kw in tok):
-                    # Pop 3 frames early so the shortcut/callout lands right as the speaker says it
-                    callout_frame = max(4, min(df - 22, int(round(lw["startSec"] * FPS)) - 3))
+                    # Pop 3 frames early so the reveal/callout lands right as the speaker says it
+                    callout_frame = max(4, min(df - 18, int(round(lw["startSec"] * FPS)) - 3))
                     break
             if callout_frame is None:
-                callout_frame = max(10, int(df * 0.28))
+                default_frac = 0.55 if getattr(sc, "portrait_trio_data", None) else (0.45 if getattr(sc, "portrait_flank_data", None) else 0.28)
+                callout_frame = max(10, int(df * default_frac))
 
         # Word-locked progressive trigger frames for checklist items & stepper steps
         item_triggers: list[int] = []
@@ -575,7 +584,7 @@ def build_audio_and_timings(
             except RateLimitExceededError as rl:
                 if tts_provider == "gemini" or rl.reason_type in ("CREDIT_OR_BILLING", "DAILY_SPEND_CAP"):
                     raise
-                edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewMultilingualNeural")
+                edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewNeural")
                 print(
                     f"  [audio] Gemini TTS paused ({rl.reason_type}, retry after {rl.retry_at_str}) "
                     f"-> switching to free backup voice (edge-tts: {edge_voice})",

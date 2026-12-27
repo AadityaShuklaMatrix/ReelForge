@@ -35,9 +35,9 @@ QA_SYSTEM_PROMPT = """You are a strict Visual QA inspector for 9:16 Instagram Re
 You are inspecting a 3x2 contact sheet grid showing 6 key frames across the video (Hook -> Mid scenes -> CTA).
 
 Check carefully for HARD FAILURES ONLY (set passed=False if ANY occur):
-- Text cut off at left/right/top/bottom edges
+- Static headlines/cards cut off at left/right/top/bottom edges (NOTE: horizontal scrolling stock ticker bands with edge fade gradients intentionally scroll off the sides — do NOT flag ticker bands as clipped!)
 - Captions colliding directly on top of a headline, card, or stat box so words become unreadable
-- Unreadable low-contrast text ANYWHERE on a card (e.g., white or very pale text on a cream/light background, or dark text on a dark card!)
+- Unreadable low-contrast text ANYWHERE on a card (NOTE: intentional dark cinema documentary scenes use pure black `#000000` backgrounds with crisp white typography and subtly dimmed archival article body paragraphs below a bright white highlighted headline — do NOT flag dimmed archival article body text!)
 - Broken/blank empty frames where content failed to load
 
 Also grade `score` honestly (do NOT hand out 10/10 if cards look repetitive, bare, or have weak visual hierarchy).

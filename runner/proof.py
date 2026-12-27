@@ -425,18 +425,135 @@ def fetch_social_avatar(handle: str, fallback_domain: str = "") -> Path | None:
     return None
 
 
+def _wiki_fetch_json(url: str, timeout: int = 10) -> dict | None:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _is_good_entity_image_url(url: str) -> bool:
+    low = (url or "").lower()
+    if not low.startswith("http"):
+        return False
+    # Skip vector logos/icons/maps/flags when looking for real human/archival photos
+    bad_tokens = (".svg", "commons-logo", "wiki-logo", "flag_of_", "disambig", "icon", "placeholder")
+    return not any(tok in low for tok in bad_tokens)
+
+
+def fetch_entity_photo(query: str, max_px: int = 1080) -> Path | None:
+    """
+    Fetch a real, high-res photo of a named person, founder, public figure, group, or historical entity
+    using the 100% FREE, keyless Wikipedia REST API + Wikipedia PageImages + Wikimedia Commons fallback.
+    Cached permanently under work/cache/entities/<hash>.jpg (~150-300ms on first lookup, 0ms on cache hit).
+    """
+    q = re.sub(r"\s+", " ", (query or "").strip())
+    if not q:
+        return None
+    cache_dir = CACHE_DIR / "entities"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_key = _sha16(q.lower())
+    dst = cache_dir / f"{cache_key}.jpg"
+
+    with _get_url_lock(f"ent:{cache_key}"):
+        if dst.exists() and dst.stat().st_size > 4_000:
+            return dst
+
+        candidate_urls: list[str] = []
+
+        # 1) Direct Wikipedia REST summary lookup (handles exact names like "Tim Cook", "Peter Thiel", "PayPal Mafia")
+        title_slug = urllib.parse.quote(q.replace(" ", "_"), safe="")
+        summary = _wiki_fetch_json(f"https://en.wikipedia.org/api/rest_v1/page/summary/{title_slug}")
+        if summary and summary.get("type") != "disambiguation":
+            for key in ("originalimage", "thumbnail"):
+                src = (summary.get(key) or {}).get("source", "")
+                if _is_good_entity_image_url(src):
+                    candidate_urls.append(src)
+
+        # 2) Wikipedia Search -> PageImages (handles fuzzy names/topics like "Hulk Hogan trial" or "Sam Altman OpenAI")
+        if not candidate_urls:
+            search_url = "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode(
+                {
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": q,
+                    "gsrlimit": "4",
+                    "prop": "pageimages",
+                    "piprop": "thumbnail|original",
+                    "pithumbsize": "960",
+                    "format": "json",
+                }
+            )
+            data = _wiki_fetch_json(search_url)
+            pages = list(((data or {}).get("query") or {}).get("pages", {}).values())
+            pages.sort(key=lambda p: int(p.get("index") or 99))
+            for page in pages:
+                for key in ("thumbnail", "original"):
+                    src = (page.get(key) or {}).get("source", "")
+                    if _is_good_entity_image_url(src):
+                        candidate_urls.append(src)
+
+        # 3) Wikimedia Commons file search fallback (great for group shots / events)
+        if not candidate_urls:
+            cm_url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+                {
+                    "action": "query",
+                    "generator": "search",
+                    "gsrnamespace": "6",
+                    "gsrsearch": q,
+                    "gsrlimit": "6",
+                    "prop": "imageinfo",
+                    "iiprop": "url|mime|size",
+                    "iiurlwidth": "960",
+                    "format": "json",
+                }
+            )
+            cm = _wiki_fetch_json(cm_url)
+            for page in ((cm or {}).get("query") or {}).get("pages", {}).values():
+                infos = page.get("imageinfo") or []
+                if not infos:
+                    continue
+                info = infos[0]
+                if str(info.get("mime", "")).lower() not in ("image/jpeg", "image/png", "image/webp"):
+                    continue
+                src = info.get("thumburl") or info.get("url") or ""
+                if _is_good_entity_image_url(src):
+                    candidate_urls.append(src)
+
+        # Try candidates in priority order and save normalized JPEG
+        seen: set[str] = set()
+        for url in candidate_urls:
+            if url in seen:
+                continue
+            seen.add(url)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    raw = resp.read()
+                if len(raw) < 4_000:
+                    continue
+                img = Image.open(io.BytesIO(raw))
+                w, h = img.size
+                if min(w, h) < 200:
+                    continue
+                img = img.convert("RGB")
+                if max(w, h) > max_px:
+                    img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+                img.save(dst, format="JPEG", quality=90)
+                return dst
+            except Exception:
+                continue
+
+        return None
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print("=== ReelForge Proof Engine Standalone Smoke Test ===")
     print("Chromium:", find_chromium_executable())
-    shot = capture_web_screenshot("cursor.directory")
-    print("Website screenshot (cursor.directory):", shot)
-    hn = fetch_hacker_news_proof("Cursor Directory")
-    print("Hacker News proof:", json.dumps(hn, indent=2) if hn else None)
-    yt = fetch_youtube_proof("Cursor Directory", max_items=2)
-    print("YouTube proof:", json.dumps(yt, indent=2) if yt else None)
-    av = fetch_social_avatar("@pontusab", fallback_domain="cursor.directory")
-    print("Founder avatar (@pontusab):", av)
-    logo = fetch_brand_logo("cursor.directory")
-    print("Site logo (cursor.directory):", logo)
+    for person in ("Tim Cook", "Sam Altman", "Peter Thiel", "Hulk Hogan", "Keith Rabois", "PayPal Mafia"):
+        p = fetch_entity_photo(person)
+        print(f"Entity photo ({person}):", p)

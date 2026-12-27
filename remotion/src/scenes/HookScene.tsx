@@ -4,20 +4,22 @@ import { BrandIcon } from "../components/BrandIcons";
 import { MotionBackdrop } from "../components/MotionBackdrop";
 import { EditorialFootnote, RichHeadline } from "../components/RichHeadline";
 import { contrastTextOn, getSkinTokens } from "../skins";
-import { CanvasModeType, CompiledScene, PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, CompiledScene, PaletteSpec, SkinType, VisualGrammar } from "../types";
 
 interface Props {
   scene: CompiledScene;
   skin: SkinType;
   palette: PaletteSpec;
   canvasMode?: CanvasModeType;
+  visualGrammar?: VisualGrammar;
 }
 
-export const HookScene: React.FC<Props> = ({ scene, skin, palette, canvasMode }) => {
+export const HookScene: React.FC<Props> = ({ scene, skin, palette, canvasMode, visualGrammar }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tokens = getSkinTokens(skin, palette);
-  const isPaper = canvasMode === "framed_paper";
+  const isCinema = visualGrammar?.surface_style === "pure_black_cinema";
+  const isPaper = !isCinema && canvasMode === "framed_paper";
 
   const badgePop = spring({ frame, fps, config: { damping: 12, stiffness: 260, mass: 0.55 } });
   const titlePop = spring({ frame: Math.max(0, frame - 2), fps, config: { damping: 13, stiffness: 220, mass: 0.65 } });
@@ -28,6 +30,82 @@ export const HookScene: React.FC<Props> = ({ scene, skin, palette, canvasMode })
   const pillBg = palette.accent_color || "#FFD60A";
   const pillFg = contrastTextOn(pillBg);
   const titleInk = hasMedia && !isPaper ? "#FFFFFF" : tokens.inkColor;
+
+  // Pure Black Cinema Documentary Hook: Archival B&W visual + clean editorial serif/condensed opening!
+  if (isCinema) {
+    return (
+      <AbsoluteFill style={{ background: "#000000", overflow: "hidden" }}>
+        {hasMedia && scene.media.src && (
+          <AbsoluteFill style={{ transform: `scale(${bgScale})` }}>
+            {scene.media.kind === "video" ? (
+              <OffthreadVideo
+                src={staticFile(scene.media.src)}
+                muted
+                style={{ width: "100%", height: "100%", objectFit: "cover", filter: "grayscale(100%) contrast(1.12) brightness(0.62)" }}
+              />
+            ) : (
+              <Img
+                src={staticFile(scene.media.src)}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                  objectPosition: "50% 20%",
+                  filter: "grayscale(100%) contrast(1.12) brightness(0.62)",
+                }}
+              />
+            )}
+            <AbsoluteFill
+              style={{
+                background: "linear-gradient(180deg, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0.22) 45%, rgba(0,0,0,0.88) 100%)",
+              }}
+            />
+          </AbsoluteFill>
+        )}
+
+        <AbsoluteFill
+          style={{
+            padding: "240px 104px 380px 64px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            textAlign: "center",
+            gap: 24,
+          }}
+        >
+          {scene.subtext && (
+            <div
+              style={{
+                fontFamily: "'RF_Mono', monospace",
+                fontSize: 20,
+                letterSpacing: 3.4,
+                textTransform: "uppercase",
+                color: "rgba(255,255,255,0.62)",
+                opacity: badgePop,
+              }}
+            >
+              {scene.subtext}
+            </div>
+          )}
+          <div
+            style={{
+              fontFamily: "'RF_SerifItalic', 'RF_Serif', Georgia, serif",
+              fontStyle: "italic",
+              fontSize: scene.headline.length > 34 ? 64 : 78,
+              lineHeight: 1.16,
+              color: "#FFFFFF",
+              textShadow: "0 8px 34px rgba(0,0,0,0.92)",
+              transform: `translateY(${(1 - titlePop) * 24}px)`,
+              opacity: titlePop,
+            }}
+          >
+            {scene.headline.replace(/\*/g, "")}
+          </div>
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
 
   // Editorial Framed-Paper Hook: Top inline-highlighted headline + crisp bordered hero card + brand footer pill!
   if (isPaper) {

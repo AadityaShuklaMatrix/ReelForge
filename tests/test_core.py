@@ -20,6 +20,7 @@ from runner.models import (
     StatDataSpec,
     StoryboardJSON,
     TemplateJSON,
+    VisualGrammar,
     VisualStyle,
 )
 from runner.plan import enforce_budget_and_consistency
@@ -283,6 +284,48 @@ def test_edge_backup_voice_map() -> None:
         assert v in EDGE_VOICE_MAP and EDGE_VOICE_MAP[v].endswith("Neural")
 
 
+def test_visual_grammar_and_documentary_primitives() -> None:
+    tpl = TemplateJSON(
+        id="cinema_doc",
+        name="Cinema Doc",
+        category="storytelling",
+        skin="editorial",
+        summary="Pure black cinema documentary.",
+        visual_grammar=VisualGrammar(
+            surface_style="pure_black_cinema",
+            typography_pairing="condensed_serif",
+            photo_treatment="bw_to_color",
+            caption_mode="integrated_editorial",
+        ),
+        hook_strategy=HookStrategy(opening_visual="B&W footage", spoken_formula="Being X is the secret."),
+        pacing=PacingProfile(
+            beat_outline=[
+                BeatOutlineItem(role="hook", target_sec=3.0, preferred_scene_type="hook"),
+                BeatOutlineItem(role="setup", target_sec=4.0, preferred_scene_type="portrait_flank"),
+                BeatOutlineItem(role="cta", target_sec=3.0, preferred_scene_type="cta"),
+            ]
+        ),
+        visual_style=VisualStyle(bg_primary="#000000", canvas_mode="framed_paper"),
+        caption_style=CaptionStyle(style="minimal_dark_pill"),
+        audio_profile=AudioProfile(),
+    )
+    sb = make_sample_storyboard()
+    sb.scenes.extend([
+        SceneSpec(id="pf", type="portrait_flank", role="setup", narration="Tim Cook ran Apple.", headline="Tim Cook"),
+        SceneSpec(id="es", type="editorial_split", role="point", narration="In October 2014.", headline="OCT 2014"),
+        SceneSpec(id="nh", type="news_highlight", role="proof", narration="Gawker published the piece.", headline="Gawker article"),
+        SceneSpec(id="pt", type="portrait_trio", role="twist", narration="Sam Altman officiated.", headline="Who ran it?"),
+    ])
+    out = enforce_budget_and_consistency(sb, max_ai_images=0, user_clips=[], has_stock=True, template=tpl)
+    assert out.canvas_mode == "full_bleed", "pure_black_cinema must never regress to framed_paper"
+    assert out.caption_style.style == "integrated_serif", "pure_black_cinema must match integrated_editorial caption mode"
+    by_id = {s.id: s for s in out.scenes}
+    assert by_id["pf"].portrait_flank_data is not None and by_id["pf"].media_source == "entity_photo"
+    assert by_id["es"].editorial_split_data is not None
+    assert by_id["nh"].news_highlight_data is not None
+    assert by_id["pt"].portrait_trio_data is not None
+
+
 if __name__ == "__main__":
     test_ai_image_cap_enforced()
     test_user_clip_assignment_no_blind_repeat()
@@ -292,4 +335,5 @@ if __name__ == "__main__":
     test_editorial_proof_scene_defaults()
     test_rate_limit_guard_gemini_and_stock()
     test_edge_backup_voice_map()
-    print("ALL 8 CORE TESTS PASSED!")
+    test_visual_grammar_and_documentary_primitives()
+    print("ALL 9 CORE TESTS PASSED!")

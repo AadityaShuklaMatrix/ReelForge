@@ -17,7 +17,11 @@ from runner.gemini_client import DEFAULT_LLM_MODEL, generate_structured
 from runner.models import (
     ChecklistDataSpec,
     ChecklistItemSpec,
+    EditorialSplitSpec,
     FrameDataSpec,
+    NewsHighlightSpec,
+    PortraitFlankSpec,
+    PortraitTrioSpec,
     SearchCtaSpec,
     SocialPostSpec,
     StatDataSpec,
@@ -25,37 +29,61 @@ from runner.models import (
     StepperItemSpec,
     StoryboardJSON,
     TemplateJSON,
+    TrioPanelSpec,
 )
 
 PLAN_SYSTEM_PROMPT = """You are an elite short-form video writer and motion director for Instagram Reels & YouTube Shorts.
-Given a compact TemplateJSON (style, hook pattern, pacing, skin, canvas_mode, caption style, audio profile) and a NEW topic,
-write a tight, high-retention StoryboardJSON mapped onto our Remotion LEGO scene & real-proof primitives.
+Given a compact TemplateJSON (including its 4-axis `visual_grammar`, `pacing.beat_outline`, `palette`, `caption_style`, `audio_profile`) and a NEW topic,
+write a tight, high-retention StoryboardJSON that FAITHFULLY matches the template's visual world.
 
-SCENE PRIMITIVES (use a rich variety so no two consecutive scenes look identical!):
-1. 'hook' — Opening 2.5–4s attention grabber. For product/founder/website stories, set `media_source='web_screenshot'` + `media_query='<real domain>'` + `brand_icon='<domain or brand>'` + `proof_banner='<Product Name · Metric>'` so the hook opens immediately with real visual proof instead of a blank screen!
-2. 'stat_split' — Three powerful modes (MUST set `stat_data`):
-   - Animated rising revenue/growth chart (`chart_mode=True`, `chart_brand='stripe'`, `chart_subtitle='Monthly revenue'`, `chart_start_val='$523'`, `big_value='$35,000'`)
-   - Editorial stacked big-number blocks (`stack_mode=True`, `compare_left='A MONTH TO RUN'`, `compare_left_val='$500'`, `compare_right='A MONTH TO LOOK AFTER'`, `compare_right_val='3 hours'`)
+CRITICAL STYLE FIDELITY RULE (NEVER CLONE THE WRONG STYLE!):
+- Respect `template.visual_grammar` strictly!
+  * If `surface_style == 'pure_black_cinema'`: stay in a pure jet-black cinema documentary world! Use `portrait_flank`, `editorial_split`, `news_highlight`, `portrait_trio`, `stat_split` (with `ticker_mode=True` or `bar_mode=True`), `hook`, `media`, `contrast_pivot`, and `cta`. NEVER sneak in browser chrome (`framed_showcase`), white SaaS charts (`chart_brand='stripe'`), fake X tweets (`social_post`), checklists, or 4-step boxes unless the template's `beat_outline` explicitly asks for them!
+  * If `surface_style == 'warm_grid_paper'`: stay in the crisp editorial card-on-paper world (`framed_showcase`, `social_post`, `hacker_news`, `youtube_proof`, `checklist`, `stepper`, `stat_split`, `search_cta`).
+- Whenever the topic mentions REAL PEOPLE / FOUNDERS / PUBLIC FIGURES / FAMOUS GROUPS (e.g. Tim Cook, Sam Altman, Peter Thiel, Hulk Hogan, Keith Rabois, PayPal Mafia), you MUST use `media_source='entity_photo'` with `media_query='<Exact Person or Entity Name>'` so their REAL face/photo appears on screen! Never substitute generic skyscrapers or dollar bills for a named person!
+- NEVER put an unrelated `brand_icon` (like `'stripe'` on Apple stock, or `'github'` on Peter Thiel!). Leave `brand_icon=null` unless that exact brand is being featured!
+
+SCENE PRIMITIVES:
+--- Documentary / Biographical / Editorial Cinema Primitives ---
+1. 'portrait_flank' — Big condensed uppercase words flanking a real person's portrait (`LEFT [Portrait] RIGHT`) + tiny mono kicker + crisp white stamp box (`GAY.`, `CO-FOUNDER.`, `MARRIED HIS HUSBAND.`).
+   MUST set `media_source='entity_photo'`, `media_query='<Person Full Name>'`, and `portrait_flank_data` (`left_text`, `right_text`, `kicker`, `stamp_badge`, `stamp_trigger_keyword`, `bw_to_color`).
+2. 'editorial_split' — Half-screen real person/event photo paired with bold documentary typography (MUST set `media_source='entity_photo'`, `media_query='<Person/Event Name>'`, and `editorial_split_data`):
+   - `layout='split_date'`: giant condensed date (`OCT 2014`, `2007`) + portrait
+   - `layout='split_stat'`: portrait + giant condensed hero number (`1`, `HULK HOGAN`) + mono kicker
+   - `layout='split_quote'`: portrait + word-by-word italic serif pull-quote (`"Among the greatest gifts God has given me."`) + attribution
+   - `layout='timeline_strip'`: repeating translucent portrait strip across `timeline_years` (`['2007','2008',...,'2014']`) + italic serif `quote_text` (`"So Peter waits."`)
+3. 'news_highlight' — Authentic darkened news article cutout where ONLY the headline strip is brightly illuminated in crisp white (MUST set `news_highlight_data` with `publication`, `date_label`, `headline_strip`, `byline`, `body_excerpt`; set `media_source='motion_graphic'`).
+4. 'portrait_trio' — 3-panel side-by-side portrait lineup (`[Person A] [Person B] [ ? ]`) where the 3rd panel flips from `?` to full color on `reveal_trigger_keyword`! MUST set `portrait_trio_data` with real `photo_query` per panel and `media_source='motion_graphic'`.
+
+--- Data / Metric Primitive (Works in ALL Styles!) ---
+5. 'stat_split' — Versatile data beat (MUST set `stat_data`):
+   - `ticker_mode=True` + `ticker_text='AAPL ▲ +2,000%'`: sleek monochrome full-width scrolling stock/metric ticker band (ideal for `pure_black_cinema`!)
+   - `bar_mode=True` + `big_value='$140M'`: minimal sleek full-width verdict progress bar on dark cinema canvas!
+   - `chart_mode=True`: animated rising revenue/growth chart card (ONLY set `chart_brand` if that exact brand applies, e.g. Stripe revenue!)
+   - `stack_mode=True`: editorial stacked big-number blocks (`'$500'` + `'3 hours'`)
    - Classic Before/After split comparison (`compare_left`, `compare_right`, `compare_left_val`, `compare_right_val`)
-3. 'checklist' — Progressive word-locked stacking rows (MUST set `checklist_data` with 2–4 items). Great for myth-busting (`An app | No`, `Clever | No`), team split (`Viktor | Design`, `Pontus | Code`), or numbered advice (`hero_banner='Just start.'`, `numbered=True`, items `'You learn something'`, `'You take the next step'`). Set each item's `trigger_keyword` to a single lowercase spoken word in this scene's `narration`!
-4. 'contrast_pivot' — Punchy 1.8–2.8s FULL-BLEED JET-BLACK pattern-interrupt question screen (e.g. `"So why did it *explode*?"` or `"So how does it *make money*?"`). Use 1–2 per storytelling Reel to reset viewer attention! Set `media_source='motion_graphic'`.
-5. 'framed_showcase' — Crisp bordered website/app showcase card (MUST set `frame_data`). Prefer `media_source='web_screenshot'` with `media_query='<real domain>'` whenever discussing a real website/product!
-6. 'social_post' — Authentic X / LinkedIn / Reddit post card (MUST set `social_data`) with real brand logo (`𝕏`), author name, `@handle`, 2–4 crisp bullet lines, optional `attach_url` (real live website screenshot embedded inside the tweet!), and `highlight_banner` (e.g. `'1.1M views in 48 hours'`). Set `media_source='motion_graphic'`.
-7. 'hacker_news' — Authentic Hacker News front-page card with real orange `Y` logo & REAL Algolia-fetched HN rows! MUST set `media_source='hn_proof'` and `media_query='<short HN search query like Cursor Directory>'`.
-8. 'youtube_proof' — Authentic YouTube coverage card with real red YouTube logo & REAL video thumbnails! MUST set `media_source='youtube_proof'` and `media_query='<short YouTube search query>'`, plus optional `proof_banner`.
-9. 'stepper' — Progressive 2–4 step horizontal boxes (MUST set `stepper_data`, e.g. `1: Find`, `2: Copy`, `3: Paste` with `highlight=True` on the final step and word-locked `trigger_keyword`s). Can also set `media_source='web_screenshot'` to show the live site above the steps!
-10. 'media' — Visual B-roll/photo scene (`stock_video`, `ai_image`, `user_clip`, or `web_screenshot`). In `framed_paper` canvas mode, media is automatically framed neatly inside a bordered card on the cream paper canvas!
-11. 'search_cta' — High-craft editorial closing CTA with a live-typing rounded URL search bar (MUST set `search_cta_data` with `url_to_type`).
-12. 'cta' — Punchy closing follow/save card.
 
-WRITING, PACING & EDITORIAL CRAFT RULES:
-- **Snappy 2.5–5s Rhythm:** For storytelling/editorial Reels (`framed_paper`), write **8 to 11 crisp, tight scenes** (~1–2 short sentences per scene, ~3–5s each) instead of 5 long slow scenes!
-- **Inline Highlighted Headlines:** Keep `headline` <= 42 chars. Wrap the 1–3 punchiest words in `*asterisks*` (e.g. `"Built in *3 hours*"`, `"Scaled to *$35K a month*"`, `"Then *Hacker News*"`, `"So how does it *make money*?"`).
-- **Real Proof First:** Whenever the topic mentions a real website/product, X/Twitter launch, Hacker News, YouTube, Stripe, or GitHub, USE the dedicated proof primitive (`web_screenshot`, `social_post`, `hacker_news`, `youtube_proof`, `stat_split` with `chart_brand`) and set `brand_icon` instead of generic stock B-roll!
-- **Plain Spoken English (~160–185 WPM):** Short, conversational sentences. Spell out numbers and symbols naturally in `narration` for clean TTS (`"thirty five thousand dollars a month"`, `"one point one million views"`), while using crisp symbols in `headline` & card labels (`"$35K/mo"`, `"1.1M views"`).
-- **Exact Word-Locked Triggers:** Every `callout.trigger_keyword`, `checklist_data.items[i].trigger_keyword`, and `stepper_data.steps[i].trigger_keyword` MUST be a single lowercase word that literally appears in that scene's `narration`!
-- **Canvas & Caption Fidelity:** Preserve `template.visual_style.canvas_mode`, `template.skin`, `template.palette` colors, and `template.caption_style`.
-- **Media Budgeting:** Use `ai_image` ONLY up to MAX_AI_IMAGES. Give every `stock_video` scene a DIFFERENT 2–4 word visual query. NEVER repeat the same short user clip across scenes.
+--- SaaS / Product / Case-Study Primitives (Use when template uses cards/websites/social!) ---
+6. 'framed_showcase' — Crisp bordered website/app showcase card (`frame_data`, prefer `media_source='web_screenshot'`).
+7. 'social_post' — Authentic X / LinkedIn / Reddit post card (`social_data`, `media_source='motion_graphic'`).
+8. 'hacker_news' — Authentic Hacker News front-page card (`media_source='hn_proof'`, `media_query='<query>'`).
+9. 'youtube_proof' — Authentic YouTube coverage card (`media_source='youtube_proof'`, `media_query='<query>'`).
+10. 'checklist' — Progressive word-locked stacking rows (`checklist_data`).
+11. 'stepper' — Progressive 2-4 step horizontal boxes (`stepper_data`).
+12. 'search_cta' — Editorial CTA with live-typing rounded URL search bar (`search_cta_data`).
+
+--- Universal Primitives ---
+13. 'hook' — Opening 2-4s attention grabber. For cinema documentaries, use archival `stock_video` or `entity_photo` with evocative opening text; for product stories, use `web_screenshot`.
+14. 'contrast_pivot' — Punchy 1.8-3s pattern-interrupt screen or chapter title card (`media_source='motion_graphic'`).
+15. 'media' — Visual B-roll or archival group photo (`entity_photo` for real groups like `'PayPal Mafia'`, `stock_video`, `ai_image`, or `user_clip`).
+16. 'cta' — Closing title slam (e.g. `THIS IS THE SILICON VALLEY` / `GAY MAFIA` over dimmed `entity_photo` `'PayPal Mafia'`) or follow/save card.
+
+WRITING & PACING RULES:
+- **Snappy 2.5-5.5s Rhythm:** Write **9 to 13 crisp, tight scenes** (~1-2 short sentences per scene) following `template.pacing.beat_outline`!
+- **Plain Spoken English (~160-185 WPM):** Spell out numbers naturally in `narration` for clean TTS (`"two thousand percent"`, `"one hundred forty million dollars"`), while using crisp symbols in `headline`, `display_value`, and `stat_data` (`"+2,000%"`, `"$140M"`).
+- **Exact Word-Locked Triggers:** Every `trigger_keyword`, `stamp_trigger_keyword`, and `reveal_trigger_keyword` MUST be a single lowercase word that literally appears in that scene's `narration`!
+- **Preserve Template Grammar:** Copy `template.visual_grammar`, `template.visual_style.canvas_mode`, `template.skin`, `template.palette` colors, and `template.caption_style` faithfully.
+- **Media Budgeting:** Use `ai_image` ONLY up to MAX_AI_IMAGES. Give every `stock_video` scene a DIFFERENT 2-4 word visual query. NEVER repeat the same short user clip across scenes.
 """
 
 
@@ -66,9 +94,17 @@ def enforce_budget_and_consistency(
     has_stock: bool = True,
     template: TemplateJSON | None = None,
 ) -> StoryboardJSON:
-    """Deterministically enforce AI image cap, canvas_mode, required nested specs, and non-repeating user clips."""
+    """Deterministically enforce visual grammar, AI image cap, required nested specs, and non-repeating clips."""
     if template is not None:
         sb.canvas_mode = template.visual_style.canvas_mode
+        sb.visual_grammar = template.visual_grammar
+        # Enforce pure_black_cinema consistency so captions/canvas never regress to Starter Story
+        if template.visual_grammar.surface_style == "pure_black_cinema":
+            sb.canvas_mode = "full_bleed"
+            if template.visual_grammar.caption_mode == "none":
+                sb.caption_style.style = "none"
+            elif template.visual_grammar.caption_mode == "integrated_editorial":
+                sb.caption_style.style = "integrated_serif"
 
     user_clip_names = [p.name for p in user_clips]
     if user_clip_names:
@@ -135,6 +171,46 @@ def enforce_budget_and_consistency(
             )
         if sc.type == "search_cta" and sc.search_cta_data is None:
             sc.search_cta_data = SearchCtaSpec(url_to_type=sc.media_query or "reelforge.app")
+        if sc.type == "portrait_flank":
+            if sc.portrait_flank_data is None:
+                parts = sc.headline.replace("*", "").split()
+                sc.portrait_flank_data = PortraitFlankSpec(
+                    left_text=(parts[0] if parts else "KEY").upper()[:12],
+                    right_text=(" ".join(parts[1:]) if len(parts) > 1 else "FIGURE").upper()[:12],
+                    kicker=sc.subtext,
+                )
+            sc.media_source = "entity_photo"
+            if not sc.media_query:
+                sc.media_query = f"{sc.portrait_flank_data.left_text} {sc.portrait_flank_data.right_text}".strip()
+        if sc.type == "editorial_split":
+            if sc.editorial_split_data is None:
+                sc.editorial_split_data = EditorialSplitSpec(
+                    layout="split_quote",
+                    quote_text=sc.headline.replace("*", ""),
+                    kicker=sc.subtext,
+                    attribution=sc.footnote,
+                )
+            if sc.media_source not in ("entity_photo", "stock_video", "web_screenshot", "user_clip"):
+                sc.media_source = "entity_photo"
+        if sc.type == "news_highlight":
+            if sc.news_highlight_data is None:
+                sc.news_highlight_data = NewsHighlightSpec(
+                    publication=sc.subtext or "ARCHIVE",
+                    date_label=sc.footnote or "",
+                    headline_strip=sc.headline.replace("*", ""),
+                    body_excerpt=sc.narration[:160],
+                )
+            sc.media_source = "motion_graphic"
+        if sc.type == "portrait_trio":
+            if sc.portrait_trio_data is None:
+                sc.portrait_trio_data = PortraitTrioSpec(
+                    panels=[
+                        TrioPanelSpec(name="Figure A", role_label="FOUNDER", photo_query=sb.topic[:24]),
+                        TrioPanelSpec(name="Figure B", role_label="PARTNER", photo_query=sb.topic[:24], mystery_reveal=True),
+                    ],
+                    prompt_line=sc.headline.replace("*", ""),
+                )
+            sc.media_source = "motion_graphic"
         if sc.type == "hacker_news":
             sc.media_source = "hn_proof"
             if not sc.media_query:
@@ -187,10 +263,9 @@ def plan_storyboard(
         f"JOB_ID: {job_id}\n"
         f"NEW TOPIC: {topic}\n"
         f"MAX_AI_IMAGES: {max_ai_images}\n"
-        "SMART_PROOF_AVAILABLE: yes — you can use live `web_screenshot` (any public domain like 'cursor.directory'), "
-        "real `hn_proof` (Algolia Hacker News search), real `youtube_proof` (YouTube thumbnails), real `social_post` (X logo + avatar + attached site screenshot), "
-        "and real `brand_icon` logos ('x', 'stripe', 'cursor', 'hackernews', 'youtube', 'github', or any domain)!\n"
-        "FREE_STOCK_AVAILABLE: yes (Pixabay/Coverr/Openverse/Wikimedia — provide concrete 2-4 word visual queries, unique per scene)\n"
+        "ENTITY_PHOTOS_AVAILABLE: yes — use `media_source='entity_photo'` + `media_query='<Real Person / Group Name>'` (100% free Wikipedia/Wikimedia portrait fetcher) whenever ANY real person, founder, athlete, or group is mentioned!\n"
+        "SMART_PROOF_AVAILABLE: yes — `web_screenshot`, `hn_proof`, `youtube_proof`, `social_post`, `news_highlight`, `brand_icon` (ONLY use what fits the template's visual_grammar!).\n"
+        "FREE_STOCK_AVAILABLE: yes (Pixabay/Coverr/Openverse/Wikimedia — concrete 2-4 word visual queries, unique per scene)\n"
         f"{clip_info}\n"
         f"EXTRA TWEAK NOTES: {tweak_notes.strip() or '(none)'}\n\n"
         "TEMPLATE JSON:\n"

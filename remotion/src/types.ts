@@ -1,5 +1,17 @@
 export type SkinType = "editorial" | "bold_viral" | "comic_arcade" | "sleek_promo";
 export type CanvasModeType = "full_bleed" | "framed_paper";
+export type SurfaceStyleType = "pure_black_cinema" | "warm_grid_paper" | "dark_glass" | "full_bleed_footage";
+export type TypographyPairingType = "condensed_serif" | "editorial_sans" | "arcade_pop";
+export type PhotoTreatmentType = "bw_to_color" | "monochrome" | "natural_color" | "framed_card";
+export type CaptionModeType = "integrated_editorial" | "minimal_dark_pill" | "karaoke_pill" | "none";
+
+export interface VisualGrammar {
+  surface_style: SurfaceStyleType;
+  typography_pairing: TypographyPairingType;
+  photo_treatment: PhotoTreatmentType;
+  caption_mode: CaptionModeType;
+}
+
 export type SceneType =
   | "hook"
   | "media"
@@ -12,14 +24,20 @@ export type SceneType =
   | "youtube_proof"
   | "stepper"
   | "contrast_pivot"
-  | "search_cta";
+  | "search_cta"
+  | "portrait_flank"
+  | "editorial_split"
+  | "news_highlight"
+  | "portrait_trio";
 export type TransitionType = "whip_pan" | "zoom_punch" | "flash" | "hard_cut";
 export type CaptionStyleKind =
   | "karaoke_pill"
   | "box_pop"
   | "bold_outline"
   | "clean_minimal"
-  | "minimal_dark_pill";
+  | "minimal_dark_pill"
+  | "integrated_serif"
+  | "none";
 export type CaptionPosition = "lower_third" | "center";
 
 export interface PaletteSpec {
@@ -56,6 +74,50 @@ export interface StatDataSpec {
   chart_date_range?: string | null;
   chart_start_val?: string | null;
   stack_mode?: boolean;
+  ticker_mode?: boolean;
+  ticker_text?: string | null;
+  bar_mode?: boolean;
+}
+
+export interface PortraitFlankSpec {
+  left_text: string;
+  right_text: string;
+  kicker?: string | null;
+  stamp_badge?: string | null;
+  stamp_trigger_keyword?: string;
+  bw_to_color?: boolean;
+}
+
+export interface EditorialSplitSpec {
+  layout: "split_date" | "split_stat" | "split_quote" | "timeline_strip";
+  display_value?: string | null;
+  quote_text?: string | null;
+  kicker?: string | null;
+  attribution?: string | null;
+  timeline_years?: string[];
+  bw_photo?: boolean;
+}
+
+export interface NewsHighlightSpec {
+  publication: string;
+  date_label: string;
+  headline_strip: string;
+  byline?: string | null;
+  body_excerpt: string;
+}
+
+export interface TrioPanelSpec {
+  name: string;
+  role_label?: string;
+  photo_query: string;
+  mystery_reveal?: boolean;
+}
+
+export interface PortraitTrioSpec {
+  panels: TrioPanelSpec[];
+  prompt_line: string;
+  reveal_name?: string | null;
+  reveal_trigger_keyword?: string;
 }
 
 export interface FrameDataSpec {
@@ -124,6 +186,7 @@ export interface ProofData {
   brandLogoSrc?: string | null;
   avatarSrc?: string | null;
   attachSrc?: string | null;
+  trioPhotos?: (string | null)[];
   hn?: {
     query: string;
     hero_title: string;
@@ -160,6 +223,10 @@ export interface CompiledScene {
   social_data?: SocialPostSpec | null;
   stepper_data?: StepperDataSpec | null;
   search_cta_data?: SearchCtaSpec | null;
+  portrait_flank_data?: PortraitFlankSpec | null;
+  editorial_split_data?: EditorialSplitSpec | null;
+  news_highlight_data?: NewsHighlightSpec | null;
+  portrait_trio_data?: PortraitTrioSpec | null;
   startFrame: number;
   durationFrames: number;
   clipDurationSec: number;
@@ -187,6 +254,7 @@ export interface ReelRenderProps {
   topic: string;
   skin: SkinType;
   canvasMode?: CanvasModeType;
+  visualGrammar?: VisualGrammar;
   palette: PaletteSpec;
   captionStyle: CaptionStyleSpec;
   transitionStyle: TransitionType;

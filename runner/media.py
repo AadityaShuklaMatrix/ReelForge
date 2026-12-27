@@ -34,6 +34,7 @@ from runner.models import SceneSpec, StoryboardJSON
 from runner.proof import (
     capture_web_screenshot,
     fetch_brand_logo,
+    fetch_entity_photo,
     fetch_hacker_news_proof,
     fetch_social_avatar,
     fetch_youtube_proof,
@@ -493,6 +494,35 @@ def prepare_scene_media(
             if logo_p:
                 proof_data["brandLogoSrc"] = _stage_file_copy(logo_p, stage_dir, f"{scene.id}_logo", rel_prefix)
 
+    # Smart Proof 0: Portrait Trio (fetch real photo for each of the 2-3 panels!)
+    if scene.type == "portrait_trio" and scene.portrait_trio_data:
+        panel_srcs: list[str | None] = []
+        for idx, panel in enumerate(scene.portrait_trio_data.panels):
+            ent_p = fetch_entity_photo(panel.photo_query or panel.name)
+            staged = _stage_file_copy(ent_p, stage_dir, f"{scene.id}_trio_{idx}", rel_prefix) if ent_p else None
+            panel_srcs.append(staged)
+        proof_data["trioPhotos"] = panel_srcs
+        return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
+
+    # Smart Proof 0b: Real Person / Group / Entity Photo via Wikipedia/Wikimedia ($0, keyless!)
+    if scene.media_source == "entity_photo":
+        q = scene.media_query or scene.headline.replace("*", "")
+        ent_p = fetch_entity_photo(q)
+        if ent_p:
+            info = _stage_media_asset("image", ent_p, scene, stage_dir, rel_prefix, target_sec, framed)
+            if proof_data:
+                info["proofData"] = proof_data
+            return scene.id, info, usage_records
+        print(f"  [media] Entity photo fallback for '{q}' -> trying free stock.", flush=True)
+        found = fetch_free_stock(q, pixabay_key, coverr_key, used_urls, lock)
+        if found:
+            kind, raw = found
+            info = _stage_media_asset(kind, raw, scene, stage_dir, rel_prefix, target_sec, framed)
+            if proof_data:
+                info["proofData"] = proof_data
+            return scene.id, info, usage_records
+        return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
+
     # Smart Proof 1: Social Post (real founder avatar + optional real embedded website screenshot)
     if scene.type == "social_post" and scene.social_data:
         sd = scene.social_data
@@ -652,7 +682,7 @@ def prepare_all_media(
     storyboard: StoryboardJSON,
     scene_durations: dict[str, float],
     user_clips: list[Path] | None = None,
-    workers: int = 4,
+    workers: int = 8,
 ) -> tuple[dict[str, dict], list[dict]]:
     """Prepare and stage all scene media into remotion/public/media/<job_id>/ in parallel."""
     stage_dir = REMOTION_PUBLIC_MEDIA / storyboard.job_id

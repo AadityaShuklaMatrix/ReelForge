@@ -5,13 +5,14 @@ import { CalloutBadge } from "../components/CalloutBadge";
 import { MotionBackdrop } from "../components/MotionBackdrop";
 import { EditorialFootnote, RichHeadline } from "../components/RichHeadline";
 import { contrastTextOn, getSkinTokens } from "../skins";
-import { CanvasModeType, CompiledScene, PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, CompiledScene, PaletteSpec, SkinType, VisualGrammar } from "../types";
 
 interface Props {
   scene: CompiledScene;
   skin: SkinType;
   palette: PaletteSpec;
   canvasMode?: CanvasModeType;
+  visualGrammar?: VisualGrammar;
 }
 
 function parseNumeric(s?: string | null): { prefix: string; num: number; suffix: string } | null {
@@ -23,12 +24,13 @@ function parseNumeric(s?: string | null): { prefix: string; num: number; suffix:
   return { prefix: m[1], num: val, suffix: m[3] };
 }
 
-export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette, canvasMode }) => {
+export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette, canvasMode, visualGrammar }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tokens = getSkinTokens(skin, palette);
   const stat = scene.stat_data || { big_value: "10X", label: scene.headline };
-  const isPaper = canvasMode === "framed_paper" || tokens.bgIsLight;
+  const isCinema = visualGrammar?.surface_style === "pure_black_cinema";
+  const isPaper = !isCinema && (canvasMode === "framed_paper" || tokens.bgIsLight);
 
   const slam = spring({ frame: Math.max(0, frame - 2), fps, config: { damping: 13, stiffness: 230, mass: 0.6 } });
   const secondIn = spring({
@@ -40,6 +42,185 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette, canvasMo
 
   const accent = palette.accent_color || "#FFD60A";
   const accentInk = contrastTextOn(accent);
+
+  // MODE 0A: Monochrome Cinema Scrolling Stock/Metric Ticker Band ("AAPL ▲ +2,000%")
+  if (stat.ticker_mode) {
+    const rawTicker = (stat.ticker_text || `${stat.big_value}  ${stat.label || ""}`).trim();
+    const tickerStr = rawTicker.length > 22 ? rawTicker.split(/\s+/).slice(0, 3).join(" ") : rawTicker;
+    const scrollX = -(frame * 6.5) % 680;
+    return (
+      <AbsoluteFill style={{ background: "#000000", overflow: "hidden" }}>
+        <AbsoluteFill
+          style={{
+            padding: "240px 0 340px 0",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 36,
+          }}
+        >
+          {(scene.subtext || stat.label) && (
+            <div
+              style={{
+                fontFamily: "'RF_Mono', monospace",
+                fontSize: 24,
+                letterSpacing: 3.4,
+                textTransform: "uppercase",
+                color: "rgba(255,255,255,0.78)",
+                textAlign: "center",
+                padding: "0 72px",
+                opacity: slam,
+              }}
+            >
+              {scene.subtext || stat.label}
+            </div>
+          )}
+
+          <div
+            style={{
+              width: "100%",
+              position: "relative",
+              borderTop: "1px solid rgba(255,255,255,0.26)",
+              borderBottom: "1px solid rgba(255,255,255,0.26)",
+              padding: "36px 0",
+              overflow: "hidden",
+              display: "flex",
+              alignItems: "center",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "row",
+                whiteSpace: "nowrap",
+                gap: 72,
+                transform: `translateX(${scrollX}px)`,
+                fontFamily: "'RF_Condensed', 'RF_Inter', sans-serif",
+                fontSize: 88,
+                letterSpacing: 2,
+                color: "#FFFFFF",
+              }}
+            >
+              {[0, 1, 2, 3, 4, 5].map((k) => (
+                <span key={k}>{tickerStr}</span>
+              ))}
+            </div>
+            {/* Subtle edge fade gradients so ticker scrolling looks intentional and cinema-grade */}
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                pointerEvents: "none",
+                background: "linear-gradient(90deg, #000000 0%, transparent 12%, transparent 88%, #000000 100%)",
+              }}
+            />
+          </div>
+
+          {(stat.label || scene.footnote) && (
+            <div
+              style={{
+                fontFamily: "'RF_SerifItalic', 'RF_Serif', Georgia, serif",
+                fontStyle: "italic",
+                fontSize: 40,
+                color: "rgba(255,255,255,0.88)",
+                textAlign: "center",
+                padding: "0 72px",
+                opacity: slam,
+              }}
+            >
+              {scene.footnote || stat.label}
+            </div>
+          )}
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
+
+  // MODE 0B: Minimal Cinema Verdict Progress Bar ("$140M" white bar on jet black)
+  if (stat.bar_mode || (isCinema && !stat.chart_mode && !stat.stack_mode)) {
+    const sweepPct = interpolate(frame, [4, 28], [16, 100], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    return (
+      <AbsoluteFill style={{ background: "#000000", overflow: "hidden" }}>
+        <AbsoluteFill
+          style={{
+            padding: "240px 104px 340px 64px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            gap: 22,
+          }}
+        >
+          {(scene.subtext || scene.footnote) && (
+            <div
+              style={{
+                fontFamily: "'RF_Mono', monospace",
+                fontSize: 21,
+                letterSpacing: 3.2,
+                textTransform: "uppercase",
+                color: "rgba(255,255,255,0.52)",
+                opacity: slam,
+              }}
+            >
+              {scene.subtext || scene.footnote}
+            </div>
+          )}
+
+          {/* Sleek Monochrome Verdict Bar */}
+          <div
+            style={{
+              width: "100%",
+              height: 112,
+              background: "rgba(255,255,255,0.08)",
+              overflow: "hidden",
+              position: "relative",
+            }}
+          >
+            <div
+              style={{
+                width: `${sweepPct}%`,
+                height: "100%",
+                background: "linear-gradient(90deg, #D8D8D8 0%, #FFFFFF 100%)",
+                display: "flex",
+                alignItems: "center",
+                paddingLeft: 28,
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: "'RF_Condensed', 'RF_Inter', sans-serif",
+                  fontSize: 78,
+                  color: "#0A0A0A",
+                  letterSpacing: 1,
+                }}
+              >
+                {stat.big_value}
+              </span>
+            </div>
+          </div>
+
+          {(stat.label || scene.headline) && (
+            <div
+              style={{
+                marginTop: 8,
+                fontFamily: "'RF_SerifItalic', 'RF_Serif', Georgia, serif",
+                fontStyle: "italic",
+                fontSize: 44,
+                lineHeight: 1.28,
+                color: "rgba(255,255,255,0.86)",
+                opacity: slam,
+              }}
+            >
+              {stat.label || scene.headline.replace(/\*/g, "")}
+            </div>
+          )}
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
 
   // MODE A: Animated Stripe-Style Rising Revenue / Growth Chart Card!
   if (stat.chart_mode) {

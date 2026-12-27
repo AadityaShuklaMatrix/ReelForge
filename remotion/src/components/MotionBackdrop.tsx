@@ -1,18 +1,25 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { getSkinTokens } from "../skins";
-import { CanvasModeType, PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, PaletteSpec, SkinType, VisualGrammar } from "../types";
 
 interface Props {
   skin: SkinType;
   palette: PaletteSpec;
   canvasMode?: CanvasModeType;
+  visualGrammar?: VisualGrammar;
 }
 
-export const MotionBackdrop: React.FC<Props> = ({ skin, palette, canvasMode }) => {
+export const MotionBackdrop: React.FC<Props> = ({ skin, palette, canvasMode, visualGrammar }) => {
   const frame = useCurrentFrame();
   const tokens = getSkinTokens(skin, palette);
-  const isPaper = canvasMode === "framed_paper" || (skin === "editorial" && tokens.bgIsLight);
+  if (visualGrammar?.surface_style === "pure_black_cinema") {
+    return <AbsoluteFill style={{ background: "#000000", overflow: "hidden" }} />;
+  }
+  const isPaper =
+    visualGrammar?.surface_style === "warm_grid_paper" ||
+    canvasMode === "framed_paper" ||
+    (skin === "editorial" && tokens.bgIsLight);
   const driftX = Math.sin(frame * 0.025) * 32;
   const driftY = Math.cos(frame * 0.02) * 24;
   const rotDeg = (frame * 0.25) % 360;

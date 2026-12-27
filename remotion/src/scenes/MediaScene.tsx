@@ -5,20 +5,22 @@ import { CalloutBadge } from "../components/CalloutBadge";
 import { MotionBackdrop } from "../components/MotionBackdrop";
 import { EditorialFootnote, RichHeadline } from "../components/RichHeadline";
 import { contrastTextOn, getSkinTokens } from "../skins";
-import { CanvasModeType, CompiledScene, PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, CompiledScene, PaletteSpec, SkinType, VisualGrammar } from "../types";
 
 interface Props {
   scene: CompiledScene;
   skin: SkinType;
   palette: PaletteSpec;
   canvasMode?: CanvasModeType;
+  visualGrammar?: VisualGrammar;
 }
 
-export const MediaScene: React.FC<Props> = ({ scene, skin, palette, canvasMode }) => {
+export const MediaScene: React.FC<Props> = ({ scene, skin, palette, canvasMode, visualGrammar }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tokens = getSkinTokens(skin, palette);
-  const isPaper = canvasMode === "framed_paper";
+  const isCinema = visualGrammar?.surface_style === "pure_black_cinema";
+  const isPaper = !isCinema && canvasMode === "framed_paper";
 
   const hasMedia = scene.media.kind !== "none" && scene.media.src;
   const zoom = interpolate(frame, [0, scene.durationFrames], [1.0, 1.08], { extrapolateRight: "clamp" });
@@ -27,6 +29,107 @@ export const MediaScene: React.FC<Props> = ({ scene, skin, palette, canvasMode }
 
   const pillBg = palette.accent_color || "#FFD60A";
   const pillFg = contrastTextOn(pillBg);
+
+  // Pure Black Cinema Documentary Photo/Archival Scene (e.g. "The PayPal Mafia" B&W group photo + italic serif title)
+  if (isCinema) {
+    const isBw = visualGrammar?.photo_treatment === "monochrome" || visualGrammar?.photo_treatment === "bw_to_color";
+    return (
+      <AbsoluteFill style={{ background: "#000000", overflow: "hidden" }}>
+        <AbsoluteFill
+          style={{
+            padding: "220px 88px 340px 56px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 28,
+          }}
+        >
+          {scene.subtext && (
+            <div
+              style={{
+                fontFamily: "'RF_Mono', monospace",
+                fontSize: 20,
+                letterSpacing: 3.2,
+                textTransform: "uppercase",
+                color: "rgba(255,255,255,0.52)",
+                opacity: cardIn,
+              }}
+            >
+              {scene.subtext}
+            </div>
+          )}
+
+          {hasMedia && scene.media.src && (
+            <div
+              style={{
+                width: "100%",
+                height: 600,
+                overflow: "hidden",
+                background: "#111111",
+                border: "1px solid rgba(255,255,255,0.12)",
+                opacity: cardIn,
+              }}
+            >
+              {scene.media.kind === "video" ? (
+                <OffthreadVideo
+                  src={staticFile(scene.media.src)}
+                  muted
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    filter: isBw ? "grayscale(100%) contrast(1.12)" : "contrast(1.04)",
+                  }}
+                />
+              ) : (
+                <Img
+                  src={staticFile(scene.media.src)}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    objectPosition: "50% 20%",
+                    filter: isBw ? "grayscale(100%) contrast(1.12)" : "contrast(1.04)",
+                    transform: `scale(${zoom})`,
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          <div
+            style={{
+              fontFamily: "'RF_SerifItalic', 'RF_Serif', Georgia, serif",
+              fontStyle: "italic",
+              fontSize: 60,
+              lineHeight: 1.18,
+              color: "#FFFFFF",
+              textAlign: "center",
+              textShadow: "0 4px 20px rgba(0,0,0,0.9)",
+              opacity: cardIn,
+            }}
+          >
+            {scene.headline.replace(/\*/g, "")}
+          </div>
+
+          {scene.footnote && (
+            <div
+              style={{
+                fontFamily: "'RF_Mono', monospace",
+                fontSize: 18,
+                letterSpacing: 2.6,
+                textTransform: "uppercase",
+                color: "rgba(255,255,255,0.44)",
+              }}
+            >
+              {scene.footnote}
+            </div>
+          )}
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
 
   // Unified Editorial Framed-Paper Mode: NEVER break the grid-paper canvas with dark full-bleed B-roll!
   if (isPaper) {

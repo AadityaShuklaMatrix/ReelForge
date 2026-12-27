@@ -11,6 +11,10 @@ from pydantic import BaseModel, Field
 CategoryType = Literal["storytelling", "top_list", "raw_clip_edit", "product_promo", "commentary"]
 SkinType = Literal["editorial", "bold_viral", "comic_arcade", "sleek_promo"]
 CanvasModeType = Literal["full_bleed", "framed_paper"]
+SurfaceStyleType = Literal["pure_black_cinema", "warm_grid_paper", "dark_glass", "full_bleed_footage"]
+TypographyPairingType = Literal["condensed_serif", "editorial_sans", "arcade_pop"]
+PhotoTreatmentType = Literal["bw_to_color", "monochrome", "natural_color", "framed_card"]
+CaptionModeType = Literal["integrated_editorial", "minimal_dark_pill", "karaoke_pill", "none"]
 HookPatternType = Literal["question", "bold_claim", "myth_bust", "curiosity_gap", "pattern_interrupt"]
 SceneType = Literal[
     "hook",
@@ -25,6 +29,10 @@ SceneType = Literal[
     "stepper",
     "contrast_pivot",
     "search_cta",
+    "portrait_flank",
+    "editorial_split",
+    "news_highlight",
+    "portrait_trio",
 ]
 BeatRoleType = Literal["hook", "setup", "point", "proof", "twist", "cta"]
 TransitionType = Literal["whip_pan", "zoom_punch", "flash", "hard_cut"]
@@ -36,6 +44,7 @@ MediaSourceType = Literal[
     "web_screenshot",
     "hn_proof",
     "youtube_proof",
+    "entity_photo",
 ]
 CaptionStyleKind = Literal[
     "karaoke_pill",
@@ -43,6 +52,8 @@ CaptionStyleKind = Literal[
     "bold_outline",
     "clean_minimal",
     "minimal_dark_pill",
+    "integrated_serif",
+    "none",
 ]
 CaptionPosition = Literal["lower_third", "center"]
 VoiceNameType = Literal["Puck", "Kore", "Charon", "Fenrir", "Aoede"]
@@ -50,9 +61,30 @@ MusicMoodType = Literal["none", "upbeat", "dramatic", "chill", "tech"]
 SfxIntensityType = Literal["subtle", "punchy", "arcade"]
 FrameKindType = Literal["browser", "phone", "news_card", "quote_card"]
 SocialPlatformType = Literal["x", "linkedin", "reddit"]
+EditorialSplitLayoutType = Literal["split_date", "split_stat", "split_quote", "timeline_strip"]
 
 
 # ---------- TemplateJSON (Analyze Once -> Reuse Forever) ----------
+
+class VisualGrammar(BaseModel):
+    """4 orthogonal visual axes — combines cleanly into hundreds of distinct styles without a giant checklist."""
+    surface_style: SurfaceStyleType = Field(
+        default="dark_glass",
+        description="'pure_black_cinema' for jet-black minimal documentary; 'warm_grid_paper' for cream grid-paper SaaS/editorial cards; 'dark_glass' for modern dark creator cards; 'full_bleed_footage' for edge-to-edge B-roll.",
+    )
+    typography_pairing: TypographyPairingType = Field(
+        default="editorial_sans",
+        description="'condensed_serif' for heavy condensed ALL-CAPS display + delicate italic serif; 'editorial_sans' for clean Inter + Garamond; 'arcade_pop' for bold playful display.",
+    )
+    photo_treatment: PhotoTreatmentType = Field(
+        default="natural_color",
+        description="'bw_to_color' for grayscale portraits popping into color; 'monochrome' for B&W archival look; 'natural_color' for clean color; 'framed_card' for bordered UI cards.",
+    )
+    caption_mode: CaptionModeType = Field(
+        default="karaoke_pill",
+        description="'integrated_editorial' for subtle centered italic serif text without a dark box; 'minimal_dark_pill' for compact dark pill; 'karaoke_pill' for energetic creator captions; 'none' when on-screen cards carry all text.",
+    )
+
 
 class HookStrategy(BaseModel):
     pattern: HookPatternType = "curiosity_gap"
@@ -112,6 +144,10 @@ class TemplateJSON(BaseModel):
     category: CategoryType
     skin: SkinType
     summary: str = Field(description="One-sentence plain-English description of this Reel's style.")
+    visual_grammar: VisualGrammar = Field(
+        default_factory=VisualGrammar,
+        description="4-axis compositional visual grammar governing surface, typography, photo treatment, and caption behavior.",
+    )
     hook_strategy: HookStrategy
     pacing: PacingProfile
     visual_style: VisualStyle
@@ -149,6 +185,54 @@ class StatDataSpec(BaseModel):
     chart_date_range: str | None = Field(default=None, description="Optional small date label, e.g. 'Aug 2024 to Sept 2025'.")
     chart_start_val: str | None = Field(default=None, description="Starting counter value on chart, e.g. '$523'.")
     stack_mode: bool = Field(default=False, description="Render editorial stacked big-number blocks (e.g. '$500' white card + '3 hours' accent card).")
+    ticker_mode: bool = Field(default=False, description="Render a full-width monochrome scrolling stock/stat ticker band (e.g. 'AAPL ▲ +2,000%').")
+    ticker_text: str | None = Field(default=None, description="Repeating ticker string, e.g. 'AAPL ▲ +2,000%'.")
+    bar_mode: bool = Field(default=False, description="Render a minimal full-width monochrome verdict progress bar (e.g. '$140M').")
+
+
+class PortraitFlankSpec(BaseModel):
+    """Subject spotlight: LEFT [Real Portrait] RIGHT + tiny mono kicker + crisp white stamp box."""
+    left_text: str = Field(description="Short uppercase left word (first name / label), e.g. 'TIM'.")
+    right_text: str = Field(description="Short uppercase right word (last name / label), e.g. 'COOK'.")
+    kicker: str | None = Field(default=None, description="Tiny mono caption above portrait, e.g. 'RAN APPLE · 2011 TO 2026'.")
+    stamp_badge: str | None = Field(default=None, description="Optional crisp high-contrast box stamp below portrait, e.g. 'GAY.' or 'CO-FOUNDER'.")
+    stamp_trigger_keyword: str = Field(default="", description="Single lowercase spoken word in narration that triggers B&W->color flash & stamp.")
+    bw_to_color: bool = Field(default=True, description="Start portrait grayscale and flash to color on reveal.")
+
+
+class EditorialSplitSpec(BaseModel):
+    """Documentary split: real person/event photo + giant condensed date/number, italic pull-quote, or repeating timeline strip."""
+    layout: EditorialSplitLayoutType = "split_quote"
+    display_value: str | None = Field(default=None, description="Giant condensed date, number, or name, e.g. 'OCT 2014', '1', '2007', 'HULK HOGAN'.")
+    quote_text: str | None = Field(default=None, description="Italic serif pull-quote or narrative line, e.g. '\"Among the greatest gifts God has given me.\"'")
+    kicker: str | None = Field(default=None, description="Tiny uppercase mono header, e.g. 'TIM COOK WRITES AN ESSAY'.")
+    attribution: str | None = Field(default=None, description="Tiny source/date caption, e.g. 'TIM COOK · BLOOMBERG, 30 OCT 2014'.")
+    timeline_years: list[str] = Field(default_factory=list, description="Optional year markers for layout='timeline_strip', e.g. ['2007','2008','2009','2010','2011','2012','2013','2014'].")
+    bw_photo: bool = Field(default=False, description="Render subject photo in high-contrast black and white.")
+
+
+class NewsHighlightSpec(BaseModel):
+    """Archival news article cutout: darkened article body with ONLY the headline strip brightly illuminated."""
+    publication: str = Field(description="Publication & section label, e.g. 'GAWKER VALLEYWAG' or 'BLOOMBERG'.")
+    date_label: str = Field(description="Article date, e.g. '19 DEC 2007'.")
+    headline_strip: str = Field(description="Exact lit headline text highlighted in crisp bright white.")
+    byline: str | None = Field(default=None, description="Optional reporter/tag line, e.g. 'Owen Thomas · EXCLUSIVE'.")
+    body_excerpt: str = Field(description="2-3 short authentic-sounding dimmed article lines below the headline.")
+
+
+class TrioPanelSpec(BaseModel):
+    name: str = Field(description="Person or entity name, e.g. 'Peter Thiel'.")
+    role_label: str = Field(description="Tiny mono subtitle under panel, e.g. 'PETER THIEL' or 'MARRIED 2018'.")
+    photo_query: str = Field(description="Wikipedia/entity name to fetch real photo, e.g. 'Peter Thiel'.")
+    mystery_reveal: bool = Field(default=False, description="If True, starts as '?' mystery silhouette and flips to real color photo on reveal!")
+
+
+class PortraitTrioSpec(BaseModel):
+    """3-panel side-by-side portrait lineup with optional mystery '?' reveal on the 3rd panel."""
+    panels: list[TrioPanelSpec] = Field(min_length=2, max_length=3)
+    prompt_line: str = Field(description="Italic serif setup line below panels, e.g. 'The guy who ran the ceremony?'")
+    reveal_name: str | None = Field(default=None, description="Bold italic reveal text appended after prompt_line, e.g. 'Sam Altman.'")
+    reveal_trigger_keyword: str = Field(default="", description="Lowercase spoken word in narration that triggers the '?' -> portrait flip.")
 
 
 class FrameDataSpec(BaseModel):
@@ -220,6 +304,10 @@ class SceneSpec(BaseModel):
     social_data: SocialPostSpec | None = None
     stepper_data: StepperDataSpec | None = None
     search_cta_data: SearchCtaSpec | None = None
+    portrait_flank_data: PortraitFlankSpec | None = None
+    editorial_split_data: EditorialSplitSpec | None = None
+    news_highlight_data: NewsHighlightSpec | None = None
+    portrait_trio_data: PortraitTrioSpec | None = None
 
 
 class StoryboardJSON(BaseModel):
@@ -231,6 +319,7 @@ class StoryboardJSON(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
     skin: SkinType
     canvas_mode: CanvasModeType = "full_bleed"
+    visual_grammar: VisualGrammar = Field(default_factory=VisualGrammar)
     palette: PaletteSpec
     caption_style: CaptionStyle
     transition_style: TransitionType

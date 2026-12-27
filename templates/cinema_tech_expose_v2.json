@@ -1,0 +1,91 @@
+{
+  "id": "cinema_tech_expose_v2",
+  "name": "Dark Cinema Biography & Expose",
+  "category": "storytelling",
+  "skin": "editorial",
+  "summary": "High-impact cinematic documentary reel featuring jet-black void backgrounds, heavy condensed ALL-CAPS editorial typography, flanking portrait layouts, archival news highlights, and scrolling ticker data beats.",
+  "visual_grammar": {
+    "surface_style": "pure_black_cinema",
+    "typography_pairing": "condensed_serif",
+    "photo_treatment": "monochrome",
+    "caption_mode": "integrated_editorial"
+  },
+  "hook_strategy": {
+    "pattern": "curiosity_gap",
+    "duration_sec": 3.0,
+    "opening_visual": "Full-bleed black-and-white archival fencing match b-roll with centered italic serif subtitle revealing a surprising premise.",
+    "spoken_formula": "Doing X is the secret to success."
+  },
+  "pacing": {
+    "target_duration_sec": 65,
+    "avg_cut_interval_sec": 2.2,
+    "words_per_minute": 180,
+    "beat_outline": [
+      {
+        "role": "hook",
+        "target_sec": 3.0,
+        "preferred_scene_type": "hook",
+        "visual_note": "Archival B&W b-roll with centered italic serif quote."
+      },
+      {
+        "role": "setup",
+        "target_sec": 8.0,
+        "preferred_scene_type": "portrait_flank",
+        "visual_note": "Heavy uppercase name flanking centered B&W portrait with stamp box."
+      },
+      {
+        "role": "point",
+        "target_sec": 12.0,
+        "preferred_scene_type": "editorial_split",
+        "visual_note": "Giant condensed date on left, active speaker video on right."
+      },
+      {
+        "role": "proof",
+        "target_sec": 6.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Monochrome scrolling ticker band showing growth metrics."
+      },
+      {
+        "role": "twist",
+        "target_sec": 10.0,
+        "preferred_scene_type": "news_highlight",
+        "visual_note": "Archival news article cutout with dimmed body text and highlighted headline."
+      },
+      {
+        "role": "proof",
+        "target_sec": 8.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Minimal white verdict bar showing payout amount."
+      },
+      {
+        "role": "cta",
+        "target_sec": 10.0,
+        "preferred_scene_type": "portrait_trio",
+        "visual_note": "3-panel portrait lineup revealing final mystery person."
+      }
+    ]
+  },
+  "visual_style": {
+    "bg_primary": "#000000",
+    "bg_secondary": "#080808",
+    "accent_color": "#FFFFFF",
+    "text_color": "#FFFFFF",
+    "transition_style": "hard_cut",
+    "default_media_mode": "stock_video",
+    "canvas_mode": "full_bleed"
+  },
+  "caption_style": {
+    "style": "integrated_serif",
+    "position": "center",
+    "highlight_color": "#FFFFFF",
+    "max_words_per_chunk": 3
+  },
+  "audio_profile": {
+    "voice_name": "Puck",
+    "voice_style": "Deep, authoritative, fast-paced documentary narrator delivery with crisp narrative beats.",
+    "voice_tempo": 1.15,
+    "music_mood": "dramatic",
+    "sfx_intensity": "punchy"
+  },
+  "user_focus_notes": "Maintain jet-black minimal cinema void and heavy condensed typographic framing throughout. Perfect for investigative tech and billionaire profiles."
+}

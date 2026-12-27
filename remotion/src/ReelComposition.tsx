@@ -4,6 +4,12 @@ import { CaptionsOverlay } from "./components/CaptionsOverlay";
 import { TransitionOverlay } from "./components/TransitionOverlay";
 import { CtaOutroScene } from "./scenes/CtaOutroScene";
 import {
+  EditorialSplitScene,
+  NewsHighlightScene,
+  PortraitFlankScene,
+  PortraitTrioScene,
+} from "./scenes/DocumentaryScenes";
+import {
   ChecklistScene,
   ContrastPivotScene,
   HackerNewsScene,
@@ -74,6 +80,18 @@ const FontStyles: React.FC = () => (
       font-weight: 600 900;
       font-style: normal;
     }
+    @font-face {
+      font-family: 'RF_Condensed';
+      src: url('${staticFile("fonts/Anton-Regular.ttf")}') format('truetype');
+      font-weight: 400 900;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'RF_SerifItalic';
+      src: url('${staticFile("fonts/EBGaramond-Italic.ttf")}') format('truetype');
+      font-weight: 400 700;
+      font-style: italic;
+    }
   `}</style>
 );
 
@@ -83,6 +101,7 @@ const renderScene = (scene: CompiledScene, props: ReelRenderProps) => {
     skin: props.skin,
     palette: props.palette,
     canvasMode: props.canvasMode,
+    visualGrammar: props.visualGrammar,
   };
   switch (scene.type) {
     case "hook":
@@ -105,8 +124,16 @@ const renderScene = (scene: CompiledScene, props: ReelRenderProps) => {
       return <ContrastPivotScene {...common} />;
     case "search_cta":
       return <SearchCtaScene {...common} />;
+    case "portrait_flank":
+      return <PortraitFlankScene {...common} />;
+    case "editorial_split":
+      return <EditorialSplitScene {...common} />;
+    case "news_highlight":
+      return <NewsHighlightScene {...common} />;
+    case "portrait_trio":
+      return <PortraitTrioScene {...common} />;
     case "cta":
-      return <CtaOutroScene scene={scene} skin={props.skin} palette={props.palette} />;
+      return <CtaOutroScene scene={scene} skin={props.skin} palette={props.palette} visualGrammar={props.visualGrammar} />;
     case "media":
     default:
       return <MediaScene {...common} />;

@@ -182,7 +182,7 @@ def _clean_text(text: str) -> str:
     return escape(cleaned.strip())
 
 
-def synthesize_edge_tts(
+def _synthesize_edge_tts_once(
     text: str,
     voice: str,
     out_mp3: Path,
@@ -190,7 +190,7 @@ def synthesize_edge_tts(
     pitch: str = "+0Hz",
     volume: str = "+0%",
 ) -> list[dict]:
-    """Synchronously synthesize text to an MP3 file and return exact WordBoundary timestamps."""
+    """Single synchronous WebSocket synthesis attempt."""
     utc_ts = _server_utc_epoch()
     gec = _gec_v2_token(utc_ts)
     conn_id = uuid.uuid4().hex
@@ -287,6 +287,26 @@ def synthesize_edge_tts(
         raise RuntimeError(f"Edge TTS returned 0 audio bytes for voice '{voice}'")
     out_mp3.write_bytes(b"".join(audio_chunks))
     return words
+
+
+def synthesize_edge_tts(
+    text: str,
+    voice: str,
+    out_mp3: Path,
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
+    volume: str = "+0%",
+) -> list[dict]:
+    """Synchronously synthesize text to MP3 with 1 clean reconnect on transient WebSocket resets."""
+    last_err: Exception | None = None
+    for attempt in range(1, 3):
+        try:
+            return _synthesize_edge_tts_once(text, voice, out_mp3, rate=rate, pitch=pitch, volume=volume)
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(0.8)
+    raise RuntimeError(f"Edge TTS failed after 2 attempts: {last_err}") from last_err
 
 
 if __name__ == "__main__":

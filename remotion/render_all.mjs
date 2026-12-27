@@ -91,7 +91,7 @@ if (!propsPath || !outDir) {
 const stillsOnly = flags.has("--stills-only");
 const withStills = flags.has("--with-stills") || stillsOnly;
 const isDraft = flags.has("--draft");
-const defaultConc = process.platform === "win32" ? "8" : "6";
+const defaultConc = process.platform === "win32" ? "10" : "6";
 const concurrency = Number(getArg("--concurrency=", defaultConc));
 const glMode = process.platform === "win32" ? "angle" : "swangle";
 
@@ -144,23 +144,31 @@ const comp = await selectComposition({
 if (withStills) {
   const scenes = inputProps.scenes || [];
   const total = comp.durationInFrames;
-  // Pick 6 representative frames spread across scenes (preferring callout peak when present!)
+  // Render 1 representative still per scene (up to 9 in a 3x3 grid, or 6 in 3x2) with zero duplicates
+  const stillCount = scenes.length >= 7 ? 9 : 6;
+  const tileLayout = stillCount === 9 ? "3x3" : "3x2";
   const rawFrames = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < stillCount; i++) {
     if (scenes.length > 0) {
-      const sc = scenes[Math.min(scenes.length - 1, Math.floor((i * scenes.length) / 6))];
-      const hasCallout = sc.callout && sc.calloutTriggerFrame !== null && sc.calloutTriggerFrame !== undefined;
-      const offset = hasCallout
+      const idx = Math.min(scenes.length - 1, Math.round((i * (scenes.length - 1)) / Math.max(1, stillCount - 1)));
+      const sc = scenes[idx];
+      const hasTrigger = sc.calloutTriggerFrame !== null && sc.calloutTriggerFrame !== undefined;
+      let offset = hasTrigger
         ? Math.min(sc.durationFrames - 8, sc.calloutTriggerFrame + 16)
-        : Math.min(sc.durationFrames - 10, Math.max(12, Math.floor(sc.durationFrames * 0.45)));
-      rawFrames.push(sc.startFrame + offset);
+        : Math.min(sc.durationFrames - 10, Math.max(12, Math.floor(sc.durationFrames * 0.62)));
+      let cand = sc.startFrame + offset;
+      if (rawFrames.includes(cand)) {
+        cand = Math.min(sc.startFrame + sc.durationFrames - 6, cand + Math.max(15, Math.floor(sc.durationFrames * 0.25)));
+      }
+      rawFrames.push(cand);
     } else {
-      rawFrames.push(Math.floor(((i + 0.5) * total) / 6));
+      rawFrames.push(Math.floor(((i + 0.5) * total) / stillCount));
     }
   }
   const frames = rawFrames.map((f) => Math.min(total - 1, Math.max(0, f)));
 
   const stillsDir = path.join(outDir, "stills");
+  fs.rmSync(stillsDir, { recursive: true, force: true });
   fs.mkdirSync(stillsDir, { recursive: true });
 
   const ts = Date.now();
@@ -176,14 +184,14 @@ if (withStills) {
           frame: f,
           output: path.join(stillsDir, `still_${i}.jpg`),
           imageFormat: "jpeg",
-          jpegQuality: 90,
+          jpegQuality: 86,
         })
       )
     );
   } finally {
     await browser.close({ silent: true });
   }
-  console.log(`  [remotion] Rendered 6 parallel stills (${frames.join(", ")}) in ${((Date.now() - ts) / 1000).toFixed(2)}s`);
+  console.log(`  [remotion] Rendered ${stillCount} parallel stills (${frames.join(", ")}) in ${((Date.now() - ts) / 1000).toFixed(2)}s`);
 
   const gridPath = path.join(outDir, "stills_grid.jpg");
   execFileSync(
@@ -191,7 +199,7 @@ if (withStills) {
     [
       "-y", "-loglevel", "error",
       "-i", path.join(stillsDir, "still_%d.jpg"),
-      "-vf", "scale=360:-1,tile=3x2",
+      "-vf", `scale=360:-1,tile=${tileLayout}`,
       "-frames:v", "1", "-q:v", "3",
       gridPath,
     ],
@@ -212,11 +220,11 @@ if (!stillsOnly) {
     inputProps,
     browserExecutable,
     codec: "h264",
-    crf: isDraft ? 22 : 18,
+    crf: isDraft ? 24 : 18,
     x264Preset: isDraft ? "ultrafast" : "veryfast",
     scale: isDraft ? 0.5 : 1,
     imageFormat: "jpeg",
-    jpegQuality: isDraft ? 85 : 92,
+    jpegQuality: isDraft ? 78 : 86,
     chromiumOptions: { gl: glMode },
     concurrency,
     outputLocation: outMp4,

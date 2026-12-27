@@ -23,13 +23,65 @@ export const CaptionsOverlay: React.FC<Props> = ({
   const tokens = getSkinTokens(skin, palette);
 
   const activeChunk = chunks.find((c) => frame >= c.startFrame && frame <= c.endFrame);
-  if (!activeChunk) return null;
+  if (!activeChunk || captionStyle.style === "none") return null;
 
   const entryScale = spring({
     frame: frame - activeChunk.startFrame,
     fps,
     config: { damping: 14, stiffness: 260, mass: 0.55 },
   });
+
+  // Cinema documentary integrated italic serif caption (no pill box, crisp white serif with soft drop shadow)
+  if (captionStyle.style === "integrated_serif") {
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", zIndex: 50 }}>
+        <div
+          style={{
+            position: "absolute",
+            left: 64,
+            right: 112,
+            bottom: 300,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            opacity: 0.85 + 0.15 * entryScale,
+          }}
+        >
+          <div
+            style={{
+              display: "inline-flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 10,
+              maxWidth: "92%",
+              textShadow: "0 4px 18px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.9)",
+            }}
+          >
+            {activeChunk.words.map((w, idx) => {
+              const isSpeaking = frame >= w.startFrame && frame <= w.endFrame;
+              return (
+                <span
+                  key={`${w.text}-${idx}`}
+                  style={{
+                    fontFamily: "'RF_SerifItalic', 'RF_Serif', Georgia, serif",
+                    fontStyle: "italic",
+                    fontSize: 48,
+                    fontWeight: isSpeaking ? 700 : 500,
+                    lineHeight: 1.18,
+                    color: isSpeaking ? "#FFFFFF" : "rgba(255,255,255,0.90)",
+                    display: "inline-block",
+                  }}
+                >
+                  {w.text}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      </AbsoluteFill>
+    );
+  }
 
   const emphasisSet = new Set(
     (emphasisByScene[activeChunk.sceneId] || []).map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ""))
