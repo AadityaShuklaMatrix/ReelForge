@@ -6,11 +6,9 @@ precisely to the spoken word timestamps.
 """
 from __future__ import annotations
 
-import asyncio
 import base64
 import difflib
 import hashlib
-import inspect
 import json
 import math
 import re
@@ -20,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from runner.edge_tts_ws import synthesize_edge_tts
 from runner.gemini_client import (
     DEFAULT_TRANSCRIBE_MODEL,
     DEFAULT_TTS_MODEL,
@@ -155,36 +154,13 @@ def tts_full_script(
     return trimmed, sig, dur, False, usage
 
 
-async def _run_edge_tts_async(full_text: str, edge_voice: str, raw_mp3: Path) -> list[dict]:
-    import edge_tts
-
-    kwargs = {}
-    if "boundary" in inspect.signature(edge_tts.Communicate.__init__).parameters:
-        kwargs["boundary"] = "WordBoundary"
-    comm = edge_tts.Communicate(full_text, edge_voice, **kwargs)
-    words: list[dict] = []
-    with raw_mp3.open("wb") as f:
-        async for chunk in comm.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                f.write(chunk["data"])
-            elif ctype == "WordBoundary":
-                txt = str(chunk.get("text", "")).strip()
-                if not txt:
-                    continue
-                s_sec = float(chunk.get("offset", 0)) / 10_000_000.0
-                d_sec = float(chunk.get("duration", 500_000)) / 10_000_000.0
-                words.append({"text": txt, "startSec": round(s_sec, 4), "endSec": round(s_sec + max(0.05, d_sec), 4)})
-    return words
-
-
 def tts_full_script_edge(
     full_text: str,
     voice: str,
     tempo: float,
     force: bool = False,
 ) -> tuple[Path, str, float, bool, list[dict], str]:
-    """Free neural backup TTS via edge-tts ($0, no API key, works on Windows & Linux CI)."""
+    """Free neural backup TTS via synchronous Edge WebSocket ($0, no API key, works on Windows & Linux CI)."""
     AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     edge_voice = EDGE_VOICE_MAP.get(voice, "en-US-AndrewMultilingualNeural")
     sig = sha16(f"tts_edge|{edge_voice}|{tempo:.3f}|{full_text}")
@@ -196,7 +172,7 @@ def tts_full_script_edge(
         return trimmed, sig, probe_duration(trimmed), True, ew, edge_voice
 
     raw_mp3 = AUDIO_CACHE_DIR / f"{sig}_raw.mp3"
-    raw_words = asyncio.run(_run_edge_tts_async(full_text, edge_voice, raw_mp3))
+    raw_words = synthesize_edge_tts(full_text, edge_voice, raw_mp3)
     if not raw_mp3.exists() or raw_mp3.stat().st_size < 1000:
         raise RuntimeError(f"edge-tts failed to produce audio for voice '{edge_voice}'")
 
