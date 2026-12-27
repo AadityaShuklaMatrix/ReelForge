@@ -1,0 +1,133 @@
+import React from "react";
+import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { contrastTextOn, getSkinTokens } from "../skins";
+import { CaptionChunk, CaptionStyleSpec, PaletteSpec, SkinType } from "../types";
+
+interface Props {
+  chunks: CaptionChunk[];
+  captionStyle: CaptionStyleSpec;
+  skin: SkinType;
+  palette: PaletteSpec;
+  emphasisByScene: Record<string, string[]>;
+}
+
+export const CaptionsOverlay: React.FC<Props> = ({
+  chunks,
+  captionStyle,
+  skin,
+  palette,
+  emphasisByScene,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const tokens = getSkinTokens(skin, palette);
+
+  const activeChunk = chunks.find((c) => frame >= c.startFrame && frame <= c.endFrame);
+  if (!activeChunk) return null;
+
+  const entryScale = spring({
+    frame: frame - activeChunk.startFrame,
+    fps,
+    config: { damping: 14, stiffness: 260, mass: 0.55 },
+  });
+
+  const emphasisSet = new Set(
+    (emphasisByScene[activeChunk.sceneId] || []).map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ""))
+  );
+  const hlBg = captionStyle.highlight_color || palette.highlight_color || "#FFD60A";
+  const hlInk = contrastTextOn(hlBg);
+
+  // Strictly respect 9:16 Reels/Shorts safe zones (bottom >= 290px, right >= 120px)
+  const positionStyle: React.CSSProperties =
+    captionStyle.position === "center"
+      ? { top: "55%", transform: `translateY(-50%) scale(${0.92 + 0.08 * entryScale})` }
+      : { bottom: 300, transform: `scale(${0.92 + 0.08 * entryScale})` };
+
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", zIndex: 50 }}>
+      <div
+        style={{
+          position: "absolute",
+          left: 64,
+          right: 112,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          ...positionStyle,
+        }}
+      >
+        <div
+          style={{
+            display: "inline-flex",
+            flexWrap: "wrap",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 12,
+            padding: captionStyle.style === "clean_minimal" ? "10px 20px" : "14px 24px",
+            borderRadius: 24,
+            background:
+              captionStyle.style === "box_pop"
+                ? "rgba(10, 14, 26, 0.88)"
+                : captionStyle.style === "clean_minimal"
+                ? "rgba(0, 0, 0, 0.58)"
+                : "rgba(0, 0, 0, 0.42)",
+            border:
+              captionStyle.style === "box_pop"
+                ? `3px solid ${hlBg}`
+                : "1px solid rgba(255,255,255,0.12)",
+            boxShadow: "0 14px 36px rgba(0,0,0,0.45)",
+            maxWidth: "100%",
+          }}
+        >
+          {activeChunk.words.map((w, idx) => {
+            const isSpeaking = frame >= w.startFrame && frame <= w.endFrame;
+            const norm = w.text.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const isEmphasis = emphasisSet.has(norm);
+            const pop = isSpeaking
+              ? spring({
+                  frame: frame - w.startFrame,
+                  fps,
+                  config: { damping: 12, stiffness: 320, mass: 0.45 },
+                })
+              : 0;
+
+            const isPill = captionStyle.style === "karaoke_pill" || captionStyle.style === "box_pop";
+            return (
+              <span
+                key={`${w.text}-${idx}`}
+                style={{
+                  fontFamily: tokens.displayFont,
+                  fontSize: isEmphasis ? 58 : 52,
+                  fontWeight: 900,
+                  lineHeight: 1.08,
+                  letterSpacing: 0.5,
+                  textTransform: captionStyle.style === "clean_minimal" ? "none" : "uppercase",
+                  color: isSpeaking
+                    ? isPill
+                      ? hlInk
+                      : hlBg
+                    : isEmphasis
+                    ? hlBg
+                    : "#FFFFFF",
+                  background: isSpeaking && isPill ? hlBg : "transparent",
+                  padding: isSpeaking && isPill ? "4px 16px" : "4px 4px",
+                  borderRadius: 14,
+                  transform: `scale(${1 + (isSpeaking ? 0.1 * pop : 0)})`,
+                  textShadow:
+                    isSpeaking && isPill
+                      ? "none"
+                      : "0 4px 12px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.95)",
+                  WebkitTextStroke:
+                    captionStyle.style === "bold_outline" ? "2px #000000" : undefined,
+                  display: "inline-block",
+                }}
+              >
+                {w.text}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};

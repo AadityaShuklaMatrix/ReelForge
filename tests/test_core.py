@@ -1,0 +1,171 @@
+"""Deterministic unit tests for ReelForge Phase 1 core logic (zero API calls)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from runner.audio import build_caption_chunks
+from runner.models import (
+    AudioProfile,
+    BeatOutlineItem,
+    CaptionStyle,
+    HookStrategy,
+    PacingProfile,
+    PaletteSpec,
+    SceneSpec,
+    StatDataSpec,
+    StoryboardJSON,
+    TemplateJSON,
+    VisualStyle,
+)
+from runner.plan import enforce_budget_and_consistency
+
+
+def make_sample_storyboard() -> StoryboardJSON:
+    return StoryboardJSON(
+        job_id="test_job",
+        template_id="sample_tpl",
+        topic="Why Nvidia beat Intel",
+        title="How Nvidia Beat Intel",
+        post_caption="Intel missed the biggest shift in tech.",
+        hashtags=["#nvidia", "#tech"],
+        skin="editorial",
+        palette=PaletteSpec(
+            bg_primary="#0B1020",
+            bg_secondary="#182442",
+            accent_color="#FFD60A",
+            text_color="#FFFFFF",
+            highlight_color="#FFD60A",
+        ),
+        caption_style=CaptionStyle(),
+        transition_style="whip_pan",
+        audio=AudioProfile(),
+        scenes=[
+            SceneSpec(
+                id="hook",
+                type="hook",
+                role="hook",
+                narration="Everyone thought Intel was untouchable.",
+                headline="INTEL WAS UNTOUCHABLE",
+                media_source="ai_image",
+                media_query="dark glowing microchip",
+            ),
+            SceneSpec(
+                id="scene_1",
+                type="media",
+                role="setup",
+                narration="Then GPUs took over artificial intelligence.",
+                headline="THE GPU SHIFT",
+                media_source="ai_image",
+                media_query="futuristic data center",
+            ),
+            SceneSpec(
+                id="scene_2",
+                type="media",
+                role="point",
+                narration="Nvidia built CUDA years before anyone cared.",
+                headline="THE CUDA MOAT",
+                media_source="ai_image",
+                media_query="glowing code matrix",
+            ),
+            SceneSpec(
+                id="scene_3",
+                type="stat_split",
+                role="proof",
+                narration="Today Nvidia is worth three trillion dollars.",
+                headline="MARKET CAP",
+                media_source="ai_image",
+                media_query="rising gold graph",
+                stat_data=StatDataSpec(big_value="$3T", label="MARKET VALUE"),
+            ),
+            SceneSpec(
+                id="cta",
+                type="cta",
+                role="cta",
+                narration="Follow for more tech stories.",
+                headline="FOLLOW FOR MORE",
+                media_source="motion_graphic",
+            ),
+        ],
+    )
+
+
+def test_ai_image_cap_enforced() -> None:
+    sb = make_sample_storyboard()
+    out = enforce_budget_and_consistency(sb, max_ai_images=2, user_clips=[], has_pexels=False)
+    ai_count = sum(1 for s in out.scenes if s.media_source == "ai_image")
+    assert ai_count == 2, f"Expected max 2 ai_images, got {ai_count}"
+
+
+def test_user_clip_assignment() -> None:
+    sb = make_sample_storyboard()
+    out = enforce_budget_and_consistency(
+        sb, max_ai_images=1, user_clips=[Path("gameplay_clip.mp4")], has_pexels=False
+    )
+    user_scenes = [s for s in out.scenes if s.media_source == "user_clip"]
+    assert len(user_scenes) >= 1
+    assert user_scenes[0].media_query == "gameplay_clip.mp4"
+
+
+def test_caption_chunks_no_overlaps_or_bleed() -> None:
+    scenes_meta = [
+        {"id": "hook", "startFrame": 0, "durationFrames": 90},
+        {"id": "cta", "startFrame": 90, "durationFrames": 60},
+    ]
+    words_by_scene = {
+        "hook": [
+            {"text": "Everyone", "startSec": 0.1, "endSec": 0.4},
+            {"text": "thought", "startSec": 0.42, "endSec": 0.7},
+            {"text": "Intel", "startSec": 0.72, "endSec": 1.0},
+            {"text": "was", "startSec": 1.02, "endSec": 1.2},
+            {"text": "unstoppable.", "startSec": 1.22, "endSec": 1.8},
+        ],
+        "cta": [
+            {"text": "Follow", "startSec": 0.1, "endSec": 0.5},
+            {"text": "now!", "startSec": 0.52, "endSec": 0.9},
+        ],
+    }
+    chunks = build_caption_chunks(scenes_meta, words_by_scene, max_words=3, max_chars=20)
+    assert len(chunks) >= 2
+    prev_end = -1
+    for ch in chunks:
+        assert ch["startFrame"] > prev_end
+        assert len(ch["words"]) <= 3
+        prev_end = ch["endFrame"]
+
+
+def test_template_roundtrip() -> None:
+    tpl = TemplateJSON(
+        id="sample_tpl",
+        name="Sample Editorial",
+        category="storytelling",
+        skin="editorial",
+        summary="Fast paced tech storyteller.",
+        hook_strategy=HookStrategy(
+            opening_visual="Bold title over dark backdrop",
+            spoken_formula="Everyone thought X, until Y happened.",
+        ),
+        pacing=PacingProfile(
+            beat_outline=[
+                BeatOutlineItem(role="hook", target_sec=3.0, preferred_scene_type="hook"),
+                BeatOutlineItem(role="point", target_sec=8.0, preferred_scene_type="media"),
+                BeatOutlineItem(role="cta", target_sec=3.0, preferred_scene_type="cta"),
+            ]
+        ),
+        visual_style=VisualStyle(),
+        caption_style=CaptionStyle(),
+        audio_profile=AudioProfile(),
+    )
+    loaded = TemplateJSON.model_validate_json(tpl.model_dump_json())
+    assert loaded.id == "sample_tpl"
+
+
+if __name__ == "__main__":
+    test_ai_image_cap_enforced()
+    test_user_clip_assignment()
+    test_caption_chunks_no_overlaps_or_bleed()
+    test_template_roundtrip()
+    print("ALL 4 CORE TESTS PASSED!")

@@ -1,0 +1,222 @@
+"""
+ReelForge Local End-to-End Orchestrator (Phase 1 CLI).
+Also designed to be called directly by GitHub Actions in Phase 2!
+
+Commands:
+  python -m runner.run_local analyze --video <mp4> [--notes "..."] [--id <slug>]
+  python -m runner.run_local make --template <tpl.json> --topic "..." [--clips a.mp4 b.mp4] [--max-ai-images 2] [--music track.mp3] [--draft] [--skip-qa]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from runner.analyze import analyze_video
+from runner.audio import build_audio_and_timings, mix_final_video
+from runner.media import prepare_all_media
+from runner.models import StoryboardJSON, TemplateJSON
+from runner.plan import plan_storyboard
+from runner.preflight import check_final_mp4, check_pre_render
+from runner.qa import run_contact_sheet_qa
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WORK_DIR = REPO_ROOT / "work"
+REMOTION_DIR = REPO_ROOT / "remotion"
+
+
+def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manifest: dict) -> dict:
+    """Merge StoryboardJSON + exact frame timings + staged media paths into Remotion's inputProps JSON."""
+    t_by_id = {s["id"]: s for s in timeline["scenes"]}
+    compiled_scenes = []
+    for sc in storyboard.scenes:
+        tm = t_by_id[sc.id]
+        compiled_scenes.append(
+            {
+                **sc.model_dump(),
+                "startFrame": tm["startFrame"],
+                "durationFrames": tm["durationFrames"],
+                "clipDurationSec": tm["clipDurationSec"],
+                "calloutTriggerFrame": tm["calloutTriggerFrame"],
+                "media": media_manifest.get(sc.id, {"kind": "none", "src": None, "blurSrc": None}),
+            }
+        )
+    return {
+        "jobId": storyboard.job_id,
+        "title": storyboard.title,
+        "topic": storyboard.topic,
+        "skin": storyboard.skin,
+        "palette": storyboard.palette.model_dump(),
+        "captionStyle": storyboard.caption_style.model_dump(),
+        "transitionStyle": storyboard.transition_style,
+        "fps": timeline["fps"],
+        "totalFrames": timeline["totalFrames"],
+        "scenes": compiled_scenes,
+        "captionChunks": timeline["captionChunks"],
+    }
+
+
+def run_remotion_node(props_path: Path, out_dir: Path, stills_only: bool = False, draft: bool = False, concurrency: int = 6) -> None:
+    cmd = [
+        "node",
+        str(REMOTION_DIR / "render_all.mjs"),
+        f"--props={props_path}",
+        f"--out-dir={out_dir}",
+        f"--concurrency={concurrency}",
+    ]
+    if stills_only:
+        cmd.append("--stills-only")
+    else:
+        cmd.append("--with-stills")
+    if draft:
+        cmd.append("--draft")
+    subprocess.run(cmd, cwd=str(REMOTION_DIR), check=True)
+
+
+def run_make(args: argparse.Namespace) -> int:
+    t0 = time.time()
+    tpl_path = Path(args.template).resolve()
+    template = TemplateJSON.model_validate_json(tpl_path.read_text(encoding="utf-8"))
+    user_clips = [Path(c).resolve() for c in (args.clips or [])]
+
+    # 1. Storyboard planning
+    sb, _ = plan_storyboard(
+        template=template,
+        topic=args.topic,
+        job_id=args.job_id,
+        user_clips=user_clips,
+        max_ai_images=args.max_ai_images,
+        tweak_notes=args.tweak,
+    )
+    job_dir = WORK_DIR / sb.job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    sb_path = job_dir / "storyboard.json"
+    sb_path.write_text(sb.model_dump_json(indent=2), encoding="utf-8")
+
+    # 2. Parallel Audio + Exact Word Timings + SFX
+    print("\n[Step 2/5] Audio TTS + Word Timings + SFX...", flush=True)
+    timeline = build_audio_and_timings(sb, job_dir=job_dir, workers=3, force=args.force_audio)
+    scene_durs = {s["id"]: s["durationFrames"] / timeline["fps"] for s in timeline["scenes"]}
+
+    # 3. Parallel Media Prep & Pre-Baking
+    print("\n[Step 3/5] Preparing & Pre-Baking Scene Media...", flush=True)
+    media_manifest = prepare_all_media(sb, scene_durations=scene_durs, user_clips=user_clips, workers=4)
+
+    props_path = job_dir / "render_props.json"
+    payload = build_render_payload(sb, timeline, media_manifest)
+    props_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # 4. Layer-1 Pre-Flight Linter ($0)
+    print("\n[Step 4/5] Layer-1 Pre-Flight Check...", flush=True)
+    pre_errors = check_pre_render(payload, Path(timeline["voiceWav"]), Path(timeline["sfxWav"]))
+    if pre_errors:
+        print("PRE-FLIGHT FAILED:")
+        for e in pre_errors:
+            print("  -", e)
+        return 2
+    print("  [preflight] PASSED (0 errors)!", flush=True)
+
+    # 5. Stills -> Optional Layer-2 Vision QA (with 1x auto-patch) -> Full Render + FFmpeg Mix
+    exports_dir = job_dir / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+
+    qa_report = None
+    if not args.skip_qa:
+        print("\n[Step 5a] Rendering 6-still QA grid...", flush=True)
+        run_remotion_node(props_path, exports_dir, stills_only=True, concurrency=args.concurrency)
+        grid_jpg = exports_dir / "stills_grid.jpg"
+        print("  [qa] Running Layer-2 Vision QA on 6-frame contact sheet...", flush=True)
+        qa_res, _ = run_contact_sheet_qa(grid_jpg, topic=sb.topic, hook_pattern=template.hook_strategy.pattern)
+        qa_report = qa_res.model_dump()
+        print(f"  [qa] passed={qa_res.passed} score={qa_res.score}/10 | hook: {qa_res.hook_strength}", flush=True)
+        if not qa_res.passed and qa_res.patch:
+            print(f"  [qa] Hard issue detected ({qa_res.hard_issues}); applying 1x auto-patch...", flush=True)
+            if qa_res.patch.caption_position:
+                payload["captionStyle"]["position"] = qa_res.patch.caption_position
+            if qa_res.patch.caption_style:
+                payload["captionStyle"]["style"] = qa_res.patch.caption_style
+            if qa_res.patch.shorten_headlines:
+                for sc in payload["scenes"]:
+                    if len(sc["headline"]) > 30:
+                        sc["headline"] = sc["headline"][:29].rstrip() + "…"
+            props_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print("\n[Step 5b] Rendering Remotion video...", flush=True)
+    run_remotion_node(props_path, exports_dir, stills_only=False, draft=args.draft, concurrency=args.concurrency)
+
+    silent_mp4 = exports_dir / ("draft_video_silent.mp4" if args.draft else "full_video_silent.mp4")
+    final_mp4 = exports_dir / f"{sb.job_id}.mp4"
+    music_p = Path(args.music).resolve() if args.music else None
+    print("\n[Step 5c] Mixing Voice + SFX + Loudness (-14 LUFS) with FFmpeg...", flush=True)
+    mix_final_video(
+        silent_mp4=silent_mp4,
+        voice_wav=Path(timeline["voiceWav"]),
+        sfx_wav=Path(timeline["sfxWav"]),
+        out_mp4=final_mp4,
+        music_path=music_p,
+    )
+
+    tech_qa = check_final_mp4(final_mp4, expected_sec=timeline["totalDurationSec"])
+    summary = {
+        "job_id": sb.job_id,
+        "template_id": sb.template_id,
+        "topic": sb.topic,
+        "title": sb.title,
+        "post_caption": sb.post_caption,
+        "hashtags": sb.hashtags,
+        "final_mp4": str(final_mp4),
+        "stills_grid": str(exports_dir / "stills_grid.jpg"),
+        "layer1_tech_qa": tech_qa,
+        "layer2_vision_qa": qa_report,
+        "elapsed_sec": round(time.time() - t0, 1),
+    }
+    (job_dir / "result.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print("\n================ REELFORGE DONE ================")
+    print(f"  MP4:      {final_mp4}")
+    print(f"  QA Grid:  {exports_dir / 'stills_grid.jpg'}")
+    print(f"  Tech QA:  passed={tech_qa['passed']} | {tech_qa.get('duration_sec')}s | {tech_qa.get('size_mb')} MB | {tech_qa.get('mean_volume_db')} dB")
+    if qa_report:
+        print(f"  VisionQA: passed={qa_report['passed']} | score={qa_report['score']}/10")
+    print(f"  Caption:  {sb.post_caption}")
+    print(f"  Tags:     {' '.join(sb.hashtags)}")
+    print(f"  Total:    {summary['elapsed_sec']}s")
+    return 0 if tech_qa["passed"] else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ReelForge Phase 1 Local CLI")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_an = sub.add_parser("analyze", help="Analyze a reference Reel MP4 into a TemplateJSON")
+    p_an.add_argument("--video", required=True)
+    p_an.add_argument("--notes", default="")
+    p_an.add_argument("--id", default=None)
+
+    p_mk = sub.add_parser("make", help="Generate a full Reel MP4 from a TemplateJSON + topic")
+    p_mk.add_argument("--template", required=True)
+    p_mk.add_argument("--topic", required=True)
+    p_mk.add_argument("--job-id", default=None)
+    p_mk.add_argument("--clips", nargs="*", default=[])
+    p_mk.add_argument("--max-ai-images", type=int, default=2)
+    p_mk.add_argument("--tweak", default="")
+    p_mk.add_argument("--music", default=None)
+    p_mk.add_argument("--draft", action="store_true")
+    p_mk.add_argument("--skip-qa", action="store_true")
+    p_mk.add_argument("--force-audio", action="store_true")
+    p_mk.add_argument("--concurrency", type=int, default=6)
+
+    args = parser.parse_args()
+    if args.cmd == "analyze":
+        analyze_video(Path(args.video).resolve(), notes=args.notes, template_id=args.id)
+        return 0
+    return run_make(args)
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(main())

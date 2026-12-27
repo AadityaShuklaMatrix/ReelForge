@@ -1,0 +1,78 @@
+{
+  "id": "tech_tool_demo_showcase",
+  "name": "Tech Tool Demo Showcase",
+  "category": "product_promo",
+  "skin": "editorial",
+  "summary": "Fast-paced tech app demo featuring bold serif typography, dark moody aesthetic, interactive search simulations, and clean framed showcases.",
+  "hook_strategy": {
+    "pattern": "bold_claim",
+    "duration_sec": 2.5,
+    "opening_visual": "Dark green starry background with bold serif text highlighting an embarrassing tech fail.",
+    "spoken_formula": "[Software/Tool] search just got embarrassed."
+  },
+  "pacing": {
+    "target_duration_sec": 55,
+    "avg_cut_interval_sec": 2.2,
+    "words_per_minute": 175,
+    "beat_outline": [
+      {
+        "role": "hook",
+        "target_sec": 3.0,
+        "preferred_scene_type": "hook",
+        "visual_note": "Big bold serif title with dramatic entrance"
+      },
+      {
+        "role": "setup",
+        "target_sec": 8.0,
+        "preferred_scene_type": "framed_showcase",
+        "visual_note": "Simulated search bar typing demo showing instant file discovery"
+      },
+      {
+        "role": "point",
+        "target_sec": 12.0,
+        "preferred_scene_type": "media",
+        "visual_note": "Multi-modal AI relationship mapping animation"
+      },
+      {
+        "role": "proof",
+        "target_sec": 10.0,
+        "preferred_scene_type": "framed_showcase",
+        "visual_note": "Cross-platform and multi-language search execution"
+      },
+      {
+        "role": "twist",
+        "target_sec": 12.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Timeline clock animation showing initial indexing tradeoff"
+      },
+      {
+        "role": "cta",
+        "target_sec": 10.0,
+        "preferred_scene_type": "cta",
+        "visual_note": "Interactive search bar concluding call to action"
+      }
+    ]
+  },
+  "visual_style": {
+    "bg_primary": "#0B291A",
+    "bg_secondary": "#163828",
+    "accent_color": "#D4A373",
+    "text_color": "#FFFFFF",
+    "transition_style": "zoom_punch",
+    "default_media_mode": "motion_graphic"
+  },
+  "caption_style": {
+    "style": "clean_minimal",
+    "position": "center",
+    "highlight_color": "#D4A373",
+    "max_words_per_chunk": 3
+  },
+  "audio_profile": {
+    "voice_name": "Puck",
+    "voice_style": "Confident, crisp, professional creator delivery with rapid-fire pacing.",
+    "voice_tempo": 1.15,
+    "music_mood": "tech",
+    "sfx_intensity": "punchy"
+  },
+  "user_focus_notes": "learn hook, pacing, visual framing, captions"
+}

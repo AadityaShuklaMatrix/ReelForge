@@ -1,0 +1,78 @@
+{
+  "id": "sleek_tech_showcase",
+  "name": "Sleek Tech Product Showcase",
+  "category": "product_promo",
+  "skin": "editorial",
+  "summary": "Fast-paced tech app demo comparing legacy friction vs modern AI solution with bold kinetic typography and dark editorial styling.",
+  "hook_strategy": {
+    "pattern": "bold_claim",
+    "duration_sec": 2.5,
+    "opening_visual": "Dark textured background with bold white and amber kinetic text showing a failing search box.",
+    "spoken_formula": "[Product/Platform] just got embarrassed."
+  },
+  "pacing": {
+    "target_duration_sec": 45,
+    "avg_cut_interval_sec": 2.2,
+    "words_per_minute": 185,
+    "beat_outline": [
+      {
+        "role": "hook",
+        "target_sec": 2.5,
+        "preferred_scene_type": "hook",
+        "visual_note": "Punchy title text and failing search simulation"
+      },
+      {
+        "role": "setup",
+        "target_sec": 8.0,
+        "preferred_scene_type": "framed_showcase",
+        "visual_note": "Floating UI window demonstrating natural language file search"
+      },
+      {
+        "role": "point",
+        "target_sec": 12.0,
+        "preferred_scene_type": "media",
+        "visual_note": "Graphic animation explaining multimodal AI model nodes"
+      },
+      {
+        "role": "proof",
+        "target_sec": 10.0,
+        "preferred_scene_type": "framed_showcase",
+        "visual_note": "Multilingual and cross-platform UI demo frames"
+      },
+      {
+        "role": "twist",
+        "target_sec": 8.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Initial indexing time warning with clock graphic"
+      },
+      {
+        "role": "cta",
+        "target_sec": 4.5,
+        "preferred_scene_type": "cta",
+        "visual_note": "Interactive search bar prompt closing frame"
+      }
+    ]
+  },
+  "visual_style": {
+    "bg_primary": "#0B1020",
+    "bg_secondary": "#16213E",
+    "accent_color": "#FFD60A",
+    "text_color": "#FFFFFF",
+    "transition_style": "zoom_punch",
+    "default_media_mode": "motion_graphic"
+  },
+  "caption_style": {
+    "style": "karaoke_pill",
+    "position": "center",
+    "highlight_color": "#FFD60A",
+    "max_words_per_chunk": 3
+  },
+  "audio_profile": {
+    "voice_name": "Puck",
+    "voice_style": "Confident, crisp, fast-paced tech reviewer delivery with sharp comedic pauses.",
+    "voice_tempo": 1.15,
+    "music_mood": "tech",
+    "sfx_intensity": "punchy"
+  },
+  "user_focus_notes": "learn hook, pacing, visual framing, captions"
+}
