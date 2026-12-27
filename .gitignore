@@ -1,0 +1,24 @@
+# Runtime artifacts & heavy media
+work/
+remotion/public/media/
+remotion/node_modules/
+remotion/out/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.png
+*.jpg
+*.jpeg
+!docs/*.png
+
+# Python & Node caches
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example

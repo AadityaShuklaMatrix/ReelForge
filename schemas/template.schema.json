@@ -1,0 +1,343 @@
+{
+  "$defs": {
+    "AudioProfile": {
+      "properties": {
+        "voice_name": {
+          "default": "Puck",
+          "enum": [
+            "Puck",
+            "Kore",
+            "Charon",
+            "Fenrir",
+            "Aoede"
+          ],
+          "title": "Voice Name",
+          "type": "string"
+        },
+        "voice_style": {
+          "default": "Energetic, clear, conversational creator delivery with crisp pauses.",
+          "description": "Short tone/energy instruction passed to Gemini TTS.",
+          "title": "Voice Style",
+          "type": "string"
+        },
+        "voice_tempo": {
+          "default": 1.12,
+          "maximum": 1.3,
+          "minimum": 0.95,
+          "title": "Voice Tempo",
+          "type": "number"
+        },
+        "music_mood": {
+          "default": "none",
+          "enum": [
+            "none",
+            "upbeat",
+            "dramatic",
+            "chill",
+            "tech"
+          ],
+          "title": "Music Mood",
+          "type": "string"
+        },
+        "sfx_intensity": {
+          "default": "punchy",
+          "enum": [
+            "subtle",
+            "punchy",
+            "arcade"
+          ],
+          "title": "Sfx Intensity",
+          "type": "string"
+        }
+      },
+      "title": "AudioProfile",
+      "type": "object"
+    },
+    "BeatOutlineItem": {
+      "properties": {
+        "role": {
+          "enum": [
+            "hook",
+            "setup",
+            "point",
+            "proof",
+            "twist",
+            "cta"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "target_sec": {
+          "maximum": 18.0,
+          "minimum": 1.5,
+          "title": "Target Sec",
+          "type": "number"
+        },
+        "preferred_scene_type": {
+          "enum": [
+            "hook",
+            "media",
+            "framed_showcase",
+            "stat_split",
+            "cta"
+          ],
+          "title": "Preferred Scene Type",
+          "type": "string"
+        },
+        "visual_note": {
+          "default": "",
+          "description": "Short visual pacing cue for this beat.",
+          "title": "Visual Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "target_sec",
+        "preferred_scene_type"
+      ],
+      "title": "BeatOutlineItem",
+      "type": "object"
+    },
+    "CaptionStyle": {
+      "properties": {
+        "style": {
+          "default": "karaoke_pill",
+          "enum": [
+            "karaoke_pill",
+            "box_pop",
+            "bold_outline",
+            "clean_minimal"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "position": {
+          "default": "lower_third",
+          "enum": [
+            "lower_third",
+            "center"
+          ],
+          "title": "Position",
+          "type": "string"
+        },
+        "highlight_color": {
+          "default": "#FFD60A",
+          "title": "Highlight Color",
+          "type": "string"
+        },
+        "max_words_per_chunk": {
+          "default": 3,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Max Words Per Chunk",
+          "type": "integer"
+        }
+      },
+      "title": "CaptionStyle",
+      "type": "object"
+    },
+    "HookStrategy": {
+      "properties": {
+        "pattern": {
+          "default": "curiosity_gap",
+          "enum": [
+            "question",
+            "bold_claim",
+            "myth_bust",
+            "curiosity_gap",
+            "pattern_interrupt"
+          ],
+          "title": "Pattern",
+          "type": "string"
+        },
+        "duration_sec": {
+          "default": 2.8,
+          "maximum": 6.0,
+          "minimum": 1.2,
+          "title": "Duration Sec",
+          "type": "number"
+        },
+        "opening_visual": {
+          "description": "Concise description of how the first 2-3 seconds visually hook viewers.",
+          "title": "Opening Visual",
+          "type": "string"
+        },
+        "spoken_formula": {
+          "description": "Short reusable opening sentence template, e.g. 'Stop doing X \u2014 try this instead.'",
+          "title": "Spoken Formula",
+          "type": "string"
+        }
+      },
+      "required": [
+        "opening_visual",
+        "spoken_formula"
+      ],
+      "title": "HookStrategy",
+      "type": "object"
+    },
+    "PacingProfile": {
+      "properties": {
+        "target_duration_sec": {
+          "default": 35,
+          "maximum": 65,
+          "minimum": 12,
+          "title": "Target Duration Sec",
+          "type": "integer"
+        },
+        "avg_cut_interval_sec": {
+          "default": 2.6,
+          "maximum": 8.0,
+          "minimum": 0.8,
+          "title": "Avg Cut Interval Sec",
+          "type": "number"
+        },
+        "words_per_minute": {
+          "default": 165,
+          "maximum": 215,
+          "minimum": 115,
+          "title": "Words Per Minute",
+          "type": "integer"
+        },
+        "beat_outline": {
+          "items": {
+            "$ref": "#/$defs/BeatOutlineItem"
+          },
+          "maxItems": 9,
+          "minItems": 3,
+          "title": "Beat Outline",
+          "type": "array"
+        }
+      },
+      "required": [
+        "beat_outline"
+      ],
+      "title": "PacingProfile",
+      "type": "object"
+    },
+    "VisualStyle": {
+      "properties": {
+        "bg_primary": {
+          "default": "#0B1020",
+          "description": "Hex color for primary background.",
+          "title": "Bg Primary",
+          "type": "string"
+        },
+        "bg_secondary": {
+          "default": "#16213E",
+          "description": "Hex color for secondary gradient/surface.",
+          "title": "Bg Secondary",
+          "type": "string"
+        },
+        "accent_color": {
+          "default": "#FFD60A",
+          "description": "Hex color for badges, borders, and highlights.",
+          "title": "Accent Color",
+          "type": "string"
+        },
+        "text_color": {
+          "default": "#FFFFFF",
+          "description": "Hex color for main on-screen typography.",
+          "title": "Text Color",
+          "type": "string"
+        },
+        "transition_style": {
+          "default": "whip_pan",
+          "enum": [
+            "whip_pan",
+            "zoom_punch",
+            "flash",
+            "hard_cut"
+          ],
+          "title": "Transition Style",
+          "type": "string"
+        },
+        "default_media_mode": {
+          "default": "stock_video",
+          "enum": [
+            "motion_graphic",
+            "stock_video",
+            "ai_image",
+            "user_clip"
+          ],
+          "title": "Default Media Mode",
+          "type": "string"
+        }
+      },
+      "title": "VisualStyle",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Lowercase snake_case slug uniquely identifying this template.",
+      "title": "Id",
+      "type": "string"
+    },
+    "name": {
+      "description": "Short human-friendly template name.",
+      "title": "Name",
+      "type": "string"
+    },
+    "category": {
+      "enum": [
+        "storytelling",
+        "top_list",
+        "raw_clip_edit",
+        "product_promo",
+        "commentary"
+      ],
+      "title": "Category",
+      "type": "string"
+    },
+    "skin": {
+      "enum": [
+        "editorial",
+        "bold_viral",
+        "comic_arcade",
+        "sleek_promo"
+      ],
+      "title": "Skin",
+      "type": "string"
+    },
+    "summary": {
+      "description": "One-sentence plain-English description of this Reel's style.",
+      "title": "Summary",
+      "type": "string"
+    },
+    "hook_strategy": {
+      "$ref": "#/$defs/HookStrategy"
+    },
+    "pacing": {
+      "$ref": "#/$defs/PacingProfile"
+    },
+    "visual_style": {
+      "$ref": "#/$defs/VisualStyle"
+    },
+    "caption_style": {
+      "$ref": "#/$defs/CaptionStyle"
+    },
+    "audio_profile": {
+      "$ref": "#/$defs/AudioProfile"
+    },
+    "user_focus_notes": {
+      "default": "",
+      "title": "User Focus Notes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "category",
+    "skin",
+    "summary",
+    "hook_strategy",
+    "pacing",
+    "visual_style",
+    "caption_style",
+    "audio_profile"
+  ],
+  "title": "TemplateJSON",
+  "type": "object"
+}

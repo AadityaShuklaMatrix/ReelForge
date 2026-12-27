@@ -1,0 +1,488 @@
+{
+  "$defs": {
+    "AudioProfile": {
+      "properties": {
+        "voice_name": {
+          "default": "Puck",
+          "enum": [
+            "Puck",
+            "Kore",
+            "Charon",
+            "Fenrir",
+            "Aoede"
+          ],
+          "title": "Voice Name",
+          "type": "string"
+        },
+        "voice_style": {
+          "default": "Energetic, clear, conversational creator delivery with crisp pauses.",
+          "description": "Short tone/energy instruction passed to Gemini TTS.",
+          "title": "Voice Style",
+          "type": "string"
+        },
+        "voice_tempo": {
+          "default": 1.12,
+          "maximum": 1.3,
+          "minimum": 0.95,
+          "title": "Voice Tempo",
+          "type": "number"
+        },
+        "music_mood": {
+          "default": "none",
+          "enum": [
+            "none",
+            "upbeat",
+            "dramatic",
+            "chill",
+            "tech"
+          ],
+          "title": "Music Mood",
+          "type": "string"
+        },
+        "sfx_intensity": {
+          "default": "punchy",
+          "enum": [
+            "subtle",
+            "punchy",
+            "arcade"
+          ],
+          "title": "Sfx Intensity",
+          "type": "string"
+        }
+      },
+      "title": "AudioProfile",
+      "type": "object"
+    },
+    "CalloutSpec": {
+      "properties": {
+        "label": {
+          "description": "Short 2-4 word pop badge, e.g. '3X FASTER' or 'FREE TOOL'.",
+          "title": "Label",
+          "type": "string"
+        },
+        "trigger_keyword": {
+          "description": "Single lowercase word from this scene's narration that triggers the pop.",
+          "title": "Trigger Keyword",
+          "type": "string"
+        },
+        "badge_color": {
+          "default": "#FFD60A",
+          "title": "Badge Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "trigger_keyword"
+      ],
+      "title": "CalloutSpec",
+      "type": "object"
+    },
+    "CaptionStyle": {
+      "properties": {
+        "style": {
+          "default": "karaoke_pill",
+          "enum": [
+            "karaoke_pill",
+            "box_pop",
+            "bold_outline",
+            "clean_minimal"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "position": {
+          "default": "lower_third",
+          "enum": [
+            "lower_third",
+            "center"
+          ],
+          "title": "Position",
+          "type": "string"
+        },
+        "highlight_color": {
+          "default": "#FFD60A",
+          "title": "Highlight Color",
+          "type": "string"
+        },
+        "max_words_per_chunk": {
+          "default": 3,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Max Words Per Chunk",
+          "type": "integer"
+        }
+      },
+      "title": "CaptionStyle",
+      "type": "object"
+    },
+    "FrameDataSpec": {
+      "properties": {
+        "frame_kind": {
+          "default": "browser",
+          "enum": [
+            "browser",
+            "phone",
+            "news_card",
+            "quote_card"
+          ],
+          "title": "Frame Kind",
+          "type": "string"
+        },
+        "url_or_source": {
+          "description": "Short URL or source label shown in the frame header.",
+          "title": "Url Or Source",
+          "type": "string"
+        },
+        "badge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional small corner pill, e.g. 'LIVE DEMO' or '#1 PICK'.",
+          "title": "Badge"
+        }
+      },
+      "required": [
+        "url_or_source"
+      ],
+      "title": "FrameDataSpec",
+      "type": "object"
+    },
+    "PaletteSpec": {
+      "properties": {
+        "bg_primary": {
+          "title": "Bg Primary",
+          "type": "string"
+        },
+        "bg_secondary": {
+          "title": "Bg Secondary",
+          "type": "string"
+        },
+        "accent_color": {
+          "title": "Accent Color",
+          "type": "string"
+        },
+        "text_color": {
+          "title": "Text Color",
+          "type": "string"
+        },
+        "highlight_color": {
+          "title": "Highlight Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bg_primary",
+        "bg_secondary",
+        "accent_color",
+        "text_color",
+        "highlight_color"
+      ],
+      "title": "PaletteSpec",
+      "type": "object"
+    },
+    "SceneSpec": {
+      "properties": {
+        "id": {
+          "description": "Unique snake_case scene id like 'hook', 'scene_1', 'cta'.",
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "hook",
+            "media",
+            "framed_showcase",
+            "stat_split",
+            "cta"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "hook",
+            "setup",
+            "point",
+            "proof",
+            "twist",
+            "cta"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "narration": {
+          "description": "Spoken voiceover line for this scene. Spell out numbers naturally.",
+          "title": "Narration",
+          "type": "string"
+        },
+        "voice_style": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional TTS style override for this scene.",
+          "title": "Voice Style"
+        },
+        "headline": {
+          "description": "Punchy on-screen title/caption header (<= 48 chars).",
+          "title": "Headline",
+          "type": "string"
+        },
+        "subtext": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short badge or kicker line (<= 36 chars).",
+          "title": "Subtext"
+        },
+        "emphasis_words": {
+          "description": "1-3 key words to emphasize in captions.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Emphasis Words",
+          "type": "array"
+        },
+        "media_source": {
+          "default": "motion_graphic",
+          "enum": [
+            "motion_graphic",
+            "stock_video",
+            "ai_image",
+            "user_clip"
+          ],
+          "title": "Media Source",
+          "type": "string"
+        },
+        "media_query": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For stock_video: 2-4 word search query. For ai_image: crisp vertical 9:16 art prompt. For user_clip: filename or index.",
+          "title": "Media Query"
+        },
+        "callout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalloutSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stat_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatDataSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "frame_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrameDataSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "role",
+        "narration",
+        "headline"
+      ],
+      "title": "SceneSpec",
+      "type": "object"
+    },
+    "StatDataSpec": {
+      "properties": {
+        "big_value": {
+          "description": "Short hero metric, e.g. '$3.2T', '94%', '10X'.",
+          "title": "Big Value",
+          "type": "string"
+        },
+        "label": {
+          "description": "Short explanation under the metric, max 35 chars.",
+          "title": "Label",
+          "type": "string"
+        },
+        "compare_left": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional left column label for split compare.",
+          "title": "Compare Left"
+        },
+        "compare_right": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional right column label for split compare.",
+          "title": "Compare Right"
+        },
+        "compare_left_val": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional left value.",
+          "title": "Compare Left Val"
+        },
+        "compare_right_val": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional right value.",
+          "title": "Compare Right Val"
+        }
+      },
+      "required": [
+        "big_value",
+        "label"
+      ],
+      "title": "StatDataSpec",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "template_id": {
+      "title": "Template Id",
+      "type": "string"
+    },
+    "topic": {
+      "title": "Topic",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "post_caption": {
+      "description": "Ready-to-post Instagram/YouTube caption text.",
+      "title": "Post Caption",
+      "type": "string"
+    },
+    "hashtags": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Hashtags",
+      "type": "array"
+    },
+    "skin": {
+      "enum": [
+        "editorial",
+        "bold_viral",
+        "comic_arcade",
+        "sleek_promo"
+      ],
+      "title": "Skin",
+      "type": "string"
+    },
+    "palette": {
+      "$ref": "#/$defs/PaletteSpec"
+    },
+    "caption_style": {
+      "$ref": "#/$defs/CaptionStyle"
+    },
+    "transition_style": {
+      "enum": [
+        "whip_pan",
+        "zoom_punch",
+        "flash",
+        "hard_cut"
+      ],
+      "title": "Transition Style",
+      "type": "string"
+    },
+    "audio": {
+      "$ref": "#/$defs/AudioProfile"
+    },
+    "scenes": {
+      "items": {
+        "$ref": "#/$defs/SceneSpec"
+      },
+      "maxItems": 9,
+      "minItems": 3,
+      "title": "Scenes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "job_id",
+    "template_id",
+    "topic",
+    "title",
+    "post_caption",
+    "skin",
+    "palette",
+    "caption_style",
+    "transition_style",
+    "audio",
+    "scenes"
+  ],
+  "title": "StoryboardJSON",
+  "type": "object"
+}
