@@ -1,22 +1,18 @@
 """
-Milestone 1B (Part 3) — Parallel Cached Audio, Exact Word Timings, Procedural SFX & FFmpeg Mixer.
-Generates:
-  - Parallel cached Gemini 3.8 Flash Lite TTS voiceover per scene
-  - Parallel cached gemini-transcribe-1 exact word timestamps
-  - Word-locked caption chunks (1-3 words, <= 20 chars, zero overlaps, zero scene bleed)
-  - Word-locked callout trigger frames
-  - Procedural 48 kHz stereo SFX track (whooshes, pops, impact hits)
-  - Instant FFmpeg final mux (-c:v copy, -14 LUFS, optional auto-ducked music, 48 kHz stereo AAC)
+Milestone 1B (Part 3) — Single-Call Cached Audio, Exact Word Timings, Procedural SFX & FFmpeg Mixer.
+Uses ONE TTS call + ONE Transcribe call per Reel (staying well inside Free Tier 3 RPM limits
+while producing natural continuous vocal flow), then aligns every scene boundary & caption chunk
+precisely to the spoken word timestamps.
 """
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import json
 import math
 import re
 import subprocess
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -32,8 +28,7 @@ from runner.models import StoryboardJSON
 
 FPS = 30
 SAMPLE_RATE = 48000
-GAP_BETWEEN_SEC = 0.14
-TAIL_END_SEC = 0.45
+TAIL_END_SEC = 0.50
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUDIO_CACHE_DIR = REPO_ROOT / "work" / "cache" / "audio"
@@ -74,26 +69,39 @@ def prepare_trimmed_wav(raw_wav: Path, out_wav: Path, tempo: float) -> float:
     return probe_duration(out_wav)
 
 
+def pad_wav_to_frames(src_wav: Path, out_wav: Path, total_frames: int) -> None:
+    tsec = total_frames / FPS
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error", "-i", str(src_wav),
+            "-af", f"aresample={SAMPLE_RATE},apad=pad_dur={tsec + 1.0:.4f},atrim=0:{tsec:.6f},asetpts=PTS-STARTPTS",
+            "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le",
+            str(out_wav),
+        ],
+        check=True,
+    )
+
+
 def parse_offset_sec(val) -> float:
     if isinstance(val, (int, float)):
         return float(val)
     return float(str(val).strip().rstrip("s"))
 
 
-def tts_scene(
+def tts_full_script(
     api_key: str,
-    scene_id: str,
-    text: str,
+    full_text: str,
     style: str,
     voice: str,
     tempo: float,
     force: bool = False,
-) -> tuple[str, Path, str, float, bool]:
+) -> tuple[Path, str, float, bool]:
     AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    sig = sha16(f"tts|{DEFAULT_TTS_MODEL}|{voice}|{tempo:.3f}|{style}|{text}")
+    sig = sha16(f"tts_full|{DEFAULT_TTS_MODEL}|{voice}|{tempo:.3f}|{style}|{full_text}")
     trimmed = AUDIO_CACHE_DIR / f"{sig}.wav"
-    if not force and trimmed.exists() and trimmed.stat().st_size > 2000:
-        return scene_id, trimmed, sig, probe_duration(trimmed), True
+    if not force and trimmed.exists() and trimmed.stat().st_size > 4000:
+        return trimmed, sig, probe_duration(trimmed), True
 
     payload = {
         "model": DEFAULT_TTS_MODEL,
@@ -103,7 +111,7 @@ def tts_scene(
                 "content": [
                     {
                         "type": "text",
-                        "text": text,
+                        "text": full_text,
                         "annotations": [{"type": "speech_metadata", "style": style}],
                     }
                 ],
@@ -113,7 +121,7 @@ def tts_scene(
         "generation_config": {"speech_config": [{"voice": voice}]},
         "store": False,
     }
-    res = call_interactions_rest(payload, api_key=api_key, timeout_sec=60)
+    res = call_interactions_rest(payload, api_key=api_key, timeout_sec=90)
     audio_b64 = None
     for step in res.get("steps", []):
         if step.get("type") == "model_output":
@@ -121,25 +129,24 @@ def tts_scene(
                 if item.get("type") == "audio" and item.get("data"):
                     audio_b64 = item["data"]
     if not audio_b64:
-        raise RuntimeError(f"No TTS audio returned for {scene_id}: {str(res)[:300]}")
+        raise RuntimeError(f"No TTS audio returned: {str(res)[:300]}")
 
     raw_wav = AUDIO_CACHE_DIR / f"{sig}_raw.wav"
     raw_wav.write_bytes(base64.b64decode(audio_b64))
     dur = prepare_trimmed_wav(raw_wav, trimmed, tempo=tempo)
     raw_wav.unlink(missing_ok=True)
-    return scene_id, trimmed, sig, dur, False
+    return trimmed, sig, dur, False
 
 
-def transcribe_scene(
+def transcribe_full_audio(
     api_key: str,
-    scene_id: str,
     wav_path: Path,
     wav_sig: str,
     force: bool = False,
-) -> tuple[str, list[dict], bool]:
+) -> tuple[list[dict], bool]:
     tx_cache = AUDIO_CACHE_DIR / f"{wav_sig}_words.json"
     if not force and tx_cache.exists():
-        return scene_id, json.loads(tx_cache.read_text(encoding="utf-8")), True
+        return json.loads(tx_cache.read_text(encoding="utf-8")), True
 
     b64 = base64.b64encode(wav_path.read_bytes()).decode("utf-8")
     res = call_interactions_rest(
@@ -155,7 +162,7 @@ def transcribe_scene(
             "store": False,
         },
         api_key=api_key,
-        timeout_sec=60,
+        timeout_sec=90,
     )
     words: list[dict] = []
     for step in res.get("steps", []):
@@ -174,7 +181,132 @@ def transcribe_scene(
                     {"text": txt, "startSec": round(s_sec, 4), "endSec": round(max(e_sec, s_sec + 0.05), 4)}
                 )
     tx_cache.write_text(json.dumps(words, indent=2), encoding="utf-8")
-    return scene_id, words, False
+    return words, False
+
+
+def _norm_tok(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def align_words_to_scenes(
+    scenes: list,
+    tx_words: list[dict],
+    total_dur_sec: float,
+) -> tuple[list[dict], dict[str, list[dict]], int]:
+    """
+    Align transcribed word stream back to each scene cleanly using SequenceMatcher,
+    returning (scenes_meta, words_by_scene_local, total_frames).
+    """
+    total_frames = max(90, int(math.ceil((total_dur_sec + TAIL_END_SEC) * FPS)))
+    n_scenes = len(scenes)
+    if not tx_words:
+        # Proportional fallback by character count
+        lens = [max(10, len(s.narration)) for s in scenes]
+        tot_l = sum(lens)
+        cur = 0
+        scenes_meta = []
+        for idx, sc in enumerate(scenes):
+            df = (total_frames - cur) if idx == n_scenes - 1 else max(36, int(round(total_frames * lens[idx] / tot_l)))
+            scenes_meta.append(
+                {
+                    "id": sc.id,
+                    "type": sc.type,
+                    "startFrame": cur,
+                    "durationFrames": df,
+                    "clipDurationSec": round(df / FPS, 3),
+                    "calloutTriggerFrame": max(12, int(df * 0.35)) if sc.callout else None,
+                }
+            )
+            cur += df
+        return scenes_meta, {s.id: [] for s in scenes}, cur
+
+    # Build expected token list with scene index tags
+    exp_tokens: list[str] = []
+    exp_scene_idx: list[int] = []
+    scene_first_exp: list[int] = []
+    for si, sc in enumerate(scenes):
+        scene_first_exp.append(len(exp_tokens))
+        toks = [_norm_tok(w) for w in sc.narration.split() if _norm_tok(w)]
+        if not toks:
+            toks = ["scene"]
+        for tk in toks:
+            exp_tokens.append(tk)
+            exp_scene_idx.append(si)
+
+    tx_tokens = [_norm_tok(w["text"]) for w in tx_words]
+    sm = difflib.SequenceMatcher(None, exp_tokens, tx_tokens, autojunk=False)
+    exp_to_tx: dict[int, int] = {}
+    for block in sm.get_matching_blocks():
+        for k in range(block.size):
+            exp_to_tx[block.a + k] = block.b + k
+
+    # Determine start word index in tx_words for each scene
+    scene_tx_start = [0]
+    for si in range(1, n_scenes):
+        e_start = scene_first_exp[si]
+        e_end = scene_first_exp[si + 1] if si + 1 < n_scenes else len(exp_tokens)
+        matched = None
+        for ei in range(e_start, e_end):
+            if ei in exp_to_tx:
+                matched = exp_to_tx[ei]
+                break
+        if matched is None:
+            ratio = e_start / max(1, len(exp_tokens))
+            matched = int(round(ratio * len(tx_words)))
+        # Ensure strictly non-decreasing
+        matched = max(scene_tx_start[-1] + 1, min(len(tx_words) - (n_scenes - si), matched))
+        scene_tx_start.append(matched)
+
+    # Convert scene word ranges into exact contiguous frame ranges
+    scene_start_frames = [0]
+    for si in range(1, n_scenes):
+        wi = scene_tx_start[si]
+        prev_w_end = tx_words[max(0, wi - 1)]["endSec"]
+        cur_w_start = tx_words[wi]["startSec"]
+        mid_sec = (prev_w_end + cur_w_start) / 2.0
+        sf = int(round(mid_sec * FPS))
+        sf = max(scene_start_frames[-1] + 30, min(total_frames - 30 * (n_scenes - si), sf))
+        scene_start_frames.append(sf)
+
+    scenes_meta: list[dict] = []
+    words_by_scene: dict[str, list[dict]] = {}
+    for si, sc in enumerate(scenes):
+        sf = scene_start_frames[si]
+        ef = scene_start_frames[si + 1] if si + 1 < n_scenes else total_frames
+        df = max(30, ef - sf)
+        w_start = scene_tx_start[si]
+        w_end = scene_tx_start[si + 1] if si + 1 < n_scenes else len(tx_words)
+        local_words = []
+        s0_sec = sf / FPS
+        for w in tx_words[w_start:w_end]:
+            ls = max(0.0, w["startSec"] - s0_sec)
+            le = max(ls + 0.05, w["endSec"] - s0_sec)
+            local_words.append({"text": w["text"], "startSec": round(ls, 4), "endSec": round(le, 4)})
+        words_by_scene[sc.id] = local_words
+
+        callout_frame = None
+        if sc.callout:
+            kw = _norm_tok(sc.callout.trigger_keyword)
+            for lw in local_words:
+                tok = _norm_tok(lw["text"])
+                if kw and (kw == tok or kw in tok):
+                    callout_frame = max(10, min(df - 22, int(round(lw["startSec"] * FPS))))
+                    break
+            if callout_frame is None:
+                callout_frame = max(12, int(df * 0.35))
+
+        scenes_meta.append(
+            {
+                "id": sc.id,
+                "type": sc.type,
+                "startFrame": sf,
+                "durationFrames": df,
+                "clipDurationSec": round(df / FPS, 3),
+                "calloutTriggerFrame": callout_frame,
+            }
+        )
+
+    return scenes_meta, words_by_scene, total_frames
 
 
 def build_caption_chunks(
@@ -227,29 +359,6 @@ def build_caption_chunks(
                 cf1 = min(s_end, last_ef + 8)
             chunks.append({"sceneId": sid, "startFrame": cf0, "endFrame": cf1, "words": g})
     return chunks
-
-
-def concat_voice_wavs(records: list[tuple[str, Path, int]], out_path: Path, total_frames: int) -> None:
-    inputs, filters, labels = [], [], []
-    for i, (_sid, wav_path, dur_frames) in enumerate(records):
-        inputs.extend(["-i", str(wav_path)])
-        tsec = dur_frames / FPS
-        filters.append(
-            f"[{i}:a]aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=mono,"
-            f"apad=pad_dur={tsec + 1.0:.4f},atrim=0:{tsec:.6f},asetpts=PTS-STARTPTS[a{i}]"
-        )
-        labels.append(f"[a{i}]")
-    fc = ";".join(filters) + ";" + "".join(labels) + f"concat=n={len(records)}:v=0:a=1[out]"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error", *inputs,
-            "-filter_complex", fc, "-map", "[out]",
-            "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le",
-            "-t", f"{total_frames / FPS:.6f}", str(out_path),
-        ],
-        check=True,
-    )
 
 
 # --- Procedural Stereo 48 kHz SFX ---
@@ -320,78 +429,27 @@ def build_audio_and_timings(
     workers: int = 3,
     force: bool = False,
 ) -> dict:
-    """Generate voiceover, exact word timings, captions, SFX, and return timeline metadata."""
+    """Single-call TTS + Single-call Transcribe + exact scene-boundary alignment + procedural SFX."""
     api_key = get_api_key()
     voice = storyboard.audio.voice_name
     tempo = storyboard.audio.voice_tempo
-    default_style = storyboard.audio.voice_style
+    style = storyboard.audio.voice_style
 
-    # 1. Parallel TTS
-    tts_results: dict[str, tuple[Path, str, float]] = {}
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [
-            ex.submit(
-                tts_scene,
-                api_key,
-                sc.id,
-                sc.narration,
-                sc.voice_style or default_style,
-                voice,
-                tempo,
-                force,
-            )
-            for sc in storyboard.scenes
-        ]
-        for fut in as_completed(futs):
-            sid, wav_p, sig, dur, hit = fut.result()
-            tts_results[sid] = (wav_p, sig, dur)
-            print(f"  [audio] TTS {'[CACHE]' if hit else '[NEW]  '} {sid} ({dur:.2f}s)", flush=True)
+    full_script = "\n".join(sc.narration.strip() for sc in storyboard.scenes)
+    wav_cached, sig, dur_sec, tts_hit = tts_full_script(
+        api_key=api_key,
+        full_text=full_script,
+        style=style,
+        voice=voice,
+        tempo=tempo,
+        force=force,
+    )
+    print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[NEW]  '} full_reel ({dur_sec:.2f}s, 1 API call)", flush=True)
 
-    # 2. Parallel Transcription
-    words_by_scene: dict[str, list[dict]] = {}
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [
-            ex.submit(transcribe_scene, api_key, sc.id, tts_results[sc.id][0], tts_results[sc.id][1], force)
-            for sc in storyboard.scenes
-        ]
-        for fut in as_completed(futs):
-            sid, words, hit = fut.result()
-            words_by_scene[sid] = words
-            print(f"  [audio] TX  {'[CACHE]' if hit else '[NEW]  '} {sid} ({len(words)} words)", flush=True)
+    tx_words, tx_hit = transcribe_full_audio(api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force)
+    print(f"  [audio] TX  {'[CACHE]' if tx_hit else '[NEW]  '} full_reel ({len(tx_words)} words, 1 API call)", flush=True)
 
-    # 3. Compute exact frame timeline + word-locked callouts
-    cur = 0
-    scenes_meta: list[dict] = []
-    concat_records: list[tuple[str, Path, int]] = []
-    for idx, sc in enumerate(storyboard.scenes):
-        wav_p, _sig, dur = tts_results[sc.id]
-        pad = TAIL_END_SEC if idx == len(storyboard.scenes) - 1 else GAP_BETWEEN_SEC
-        dur_frames = max(36, int(math.ceil((dur + pad) * FPS)))
-
-        callout_frame = None
-        if sc.callout:
-            kw = re.sub(r"[^a-z0-9]", "", sc.callout.trigger_keyword.lower())
-            for w in words_by_scene.get(sc.id, []):
-                tok = re.sub(r"[^a-z0-9]", "", w["text"].lower())
-                if kw and (kw == tok or kw in tok):
-                    callout_frame = max(10, min(dur_frames - 24, int(round(w["startSec"] * FPS))))
-                    break
-            if callout_frame is None:
-                callout_frame = max(12, int(dur_frames * 0.35))
-
-        scenes_meta.append(
-            {
-                "id": sc.id,
-                "type": sc.type,
-                "startFrame": cur,
-                "durationFrames": dur_frames,
-                "clipDurationSec": round(dur, 4),
-                "calloutTriggerFrame": callout_frame,
-            }
-        )
-        concat_records.append((sc.id, wav_p, dur_frames))
-        cur += dur_frames
-
+    scenes_meta, words_by_scene, total_frames = align_words_to_scenes(storyboard.scenes, tx_words, dur_sec)
     chunks = build_caption_chunks(
         scenes_meta,
         words_by_scene,
@@ -401,13 +459,13 @@ def build_audio_and_timings(
     audio_dir = job_dir / "audio"
     voice_wav = audio_dir / "full_voice.wav"
     sfx_wav = audio_dir / "full_sfx.wav"
-    concat_voice_wavs(concat_records, voice_wav, cur)
-    build_sfx_track(scenes_meta, cur, storyboard.audio.sfx_intensity, sfx_wav)
+    pad_wav_to_frames(wav_cached, voice_wav, total_frames)
+    build_sfx_track(scenes_meta, total_frames, storyboard.audio.sfx_intensity, sfx_wav)
 
     return {
         "fps": FPS,
-        "totalFrames": cur,
-        "totalDurationSec": round(cur / FPS, 3),
+        "totalFrames": total_frames,
+        "totalDurationSec": round(total_frames / FPS, 3),
         "scenes": scenes_meta,
         "captionChunks": chunks,
         "voiceWav": str(voice_wav),
@@ -425,7 +483,6 @@ def mix_final_video(
     """Instant FFmpeg mux (-c:v copy) with -14 LUFS loudness norm, 48 kHz stereo AAC, and optional music ducking."""
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     if music_path and music_path.exists():
-        # Auto-duck music under voice using sidechaincompress
         fc = (
             "[1:a]aformat=channel_layouts=stereo,aresample=48000,asplit=2[v_main][v_sc];"
             "[2:a]aformat=channel_layouts=stereo,aresample=48000,volume=0.85[sfx];"

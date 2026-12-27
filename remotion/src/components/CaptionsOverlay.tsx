@@ -37,10 +37,11 @@ export const CaptionsOverlay: React.FC<Props> = ({
   const hlBg = captionStyle.highlight_color || palette.highlight_color || "#FFD60A";
   const hlInk = contrastTextOn(hlBg);
 
-  // Strictly respect 9:16 Reels/Shorts safe zones (bottom >= 290px, right >= 120px)
+  // Strictly respect 9:16 Reels/Shorts safe zones (bottom >= 290px, right >= 110px)
+  // and stay below centered card primitives (~top 210px..1360px) so captions NEVER overlap cards
   const positionStyle: React.CSSProperties =
     captionStyle.position === "center"
-      ? { top: "55%", transform: `translateY(-50%) scale(${0.92 + 0.08 * entryScale})` }
+      ? { bottom: 370, transform: `scale(${0.92 + 0.08 * entryScale})` }
       : { bottom: 300, transform: `scale(${0.92 + 0.08 * entryScale})` };
 
   return (

@@ -174,30 +174,49 @@ def prepare_scene_media(
                 "blurSrc": f"{rel_prefix}/{blur_dst.name}" if blur_dst else None,
             }
 
-    # 3. Capped AI hero image (cached by prompt hash)
+    # 3. Capped AI hero image (cached by prompt hash; falls back cleanly on Free Tier limit: 0)
     if scene.media_source == "ai_image":
         prompt = (
             scene.media_query
             or f"Vertical 9:16 dramatic editorial visual representing {scene.headline}, high contrast, no text, no watermark."
         )
         img_cache = CACHE_DIR / "ai_images" / f"{sha16(DEFAULT_IMAGE_MODEL + '|' + prompt)}.png"
-        if not (img_cache.exists() and img_cache.stat().st_size > 10_000):
-            print(f"  [media] Generating AI hero image for '{scene.id}'...", flush=True)
-            generate_ai_image(prompt=prompt, out_path=img_cache, aspect_ratio="9:16")
-        else:
+        ok = img_cache.exists() and img_cache.stat().st_size > 10_000
+        if ok:
             print(f"  [media] AI image [CACHE] for '{scene.id}'", flush=True)
-        dst = stage_dir / f"{scene.id}.png"
-        shutil.copy2(img_cache, dst)
-        blur_rel = None
-        if framed:
-            blur_dst = stage_dir / f"{scene.id}_blur.jpg"
-            make_blurred_image(dst, blur_dst)
-            blur_rel = f"{rel_prefix}/{blur_dst.name}"
-        return scene.id, {
-            "kind": "image",
-            "src": f"{rel_prefix}/{dst.name}",
-            "blurSrc": blur_rel,
-        }
+        else:
+            try:
+                print(f"  [media] Generating AI hero image for '{scene.id}'...", flush=True)
+                generate_ai_image(prompt=prompt, out_path=img_cache, aspect_ratio="9:16")
+                ok = True
+            except Exception as e:
+                print(f"  [media] AI image unavailable for '{scene.id}' ({str(e)[:120]}); falling back cleanly.", flush=True)
+                ok = False
+        if ok:
+            dst = stage_dir / f"{scene.id}.png"
+            shutil.copy2(img_cache, dst)
+            blur_rel = None
+            if framed:
+                blur_dst = stage_dir / f"{scene.id}_blur.jpg"
+                make_blurred_image(dst, blur_dst)
+                blur_rel = f"{rel_prefix}/{blur_dst.name}"
+            return scene.id, {
+                "kind": "image",
+                "src": f"{rel_prefix}/{dst.name}",
+                "blurSrc": blur_rel,
+            }
+        # Fallback to Pexels stock if configured, else clean motion_graphic
+        if pexels_key:
+            raw = fetch_pexels_video(scene.headline, pexels_key)
+            if raw and raw.exists():
+                dst = stage_dir / f"{scene.id}.mp4"
+                blur_dst = (stage_dir / f"{scene.id}_blur.mp4") if framed else None
+                prebake_video_clip(raw, dst, blur_dst, target_sec=target_sec, framed=framed)
+                return scene.id, {
+                    "kind": "video",
+                    "src": f"{rel_prefix}/{dst.name}",
+                    "blurSrc": f"{rel_prefix}/{blur_dst.name}" if blur_dst else None,
+                }
 
     # 4. Pure motion graphic (0 external media)
     return scene.id, {"kind": "none", "src": None, "blurSrc": None}

@@ -69,7 +69,7 @@ def call_interactions_rest(payload: dict, api_key: str | None = None, timeout_se
     key = api_key or get_api_key()
     cur_payload = dict(payload)
     last_err: Exception | None = None
-    for attempt in range(4):
+    for attempt in range(6):
         body = json.dumps(cur_payload).encode("utf-8")
         req = urllib.request.Request(
             INTERACTIONS_URL,
@@ -85,18 +85,24 @@ def call_interactions_rest(payload: dict, api_key: str | None = None, timeout_se
                 err_body = e.read().decode("utf-8", errors="replace")[:500]
             except Exception:
                 pass
-            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+            if e.code == 429 and "limit: 0" in err_body.lower():
+                raise RuntimeError(f"Gemini API HTTP 429 (zero quota on current tier): {err_body}") from e
+            if e.code in (429, 500, 502, 503, 504) and attempt < 5:
                 if e.code == 503 and cur_payload.get("model") == DEFAULT_LLM_MODEL and attempt >= 1:
                     print(f"  [gemini] {DEFAULT_LLM_MODEL} overloaded (503), switching to {FALLBACK_LLM_MODEL}...", flush=True)
                     cur_payload["model"] = FALLBACK_LLM_MODEL
-                wait_s = 4 * (attempt + 1) + random.uniform(0.5, 1.5)
+                m_retry = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", err_body, re.I)
+                if m_retry:
+                    wait_s = float(m_retry.group(1)) + 2.0
+                else:
+                    wait_s = (10 if e.code == 429 else 4) * (attempt + 1) + random.uniform(0.5, 1.5)
                 print(f"  [gemini] HTTP {e.code}, retrying in {wait_s:.1f}s...", flush=True)
                 time.sleep(wait_s)
                 last_err = RuntimeError(f"HTTP {e.code}: {err_body}")
                 continue
             raise RuntimeError(f"Gemini API HTTP {e.code}: {err_body}") from e
         except (urllib.error.URLError, TimeoutError) as e:
-            if attempt < 3:
+            if attempt < 5:
                 if cur_payload.get("model") == DEFAULT_LLM_MODEL and attempt >= 1:
                     print(f"  [gemini] {DEFAULT_LLM_MODEL} timed out, switching to {FALLBACK_LLM_MODEL}...", flush=True)
                     cur_payload["model"] = FALLBACK_LLM_MODEL

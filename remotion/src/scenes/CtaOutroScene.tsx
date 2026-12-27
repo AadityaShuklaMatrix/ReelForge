@@ -27,7 +27,7 @@ export const CtaOutroScene: React.FC<Props> = ({ scene, skin, palette }) => {
 
       <AbsoluteFill
         style={{
-          padding: "240px 104px 480px 64px",
+          padding: "200px 104px 540px 64px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",

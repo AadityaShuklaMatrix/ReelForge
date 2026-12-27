@@ -31,7 +31,7 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
 
       <AbsoluteFill
         style={{
-          padding: "230px 104px 470px 64px",
+          padding: "200px 104px 540px 64px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",

@@ -59,7 +59,7 @@ def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manif
     }
 
 
-def run_remotion_node(props_path: Path, out_dir: Path, stills_only: bool = False, draft: bool = False, concurrency: int = 6) -> None:
+def run_remotion_node(props_path: Path, out_dir: Path, stills_only: bool = False, with_stills: bool = False, draft: bool = False, concurrency: int = 6) -> None:
     cmd = [
         "node",
         str(REMOTION_DIR / "render_all.mjs"),
@@ -69,7 +69,7 @@ def run_remotion_node(props_path: Path, out_dir: Path, stills_only: bool = False
     ]
     if stills_only:
         cmd.append("--stills-only")
-    else:
+    elif with_stills:
         cmd.append("--with-stills")
     if draft:
         cmd.append("--draft")
@@ -124,6 +124,7 @@ def run_make(args: argparse.Namespace) -> int:
     exports_dir.mkdir(parents=True, exist_ok=True)
 
     qa_report = None
+    needs_fresh_stills = args.skip_qa
     if not args.skip_qa:
         print("\n[Step 5a] Rendering 6-still QA grid...", flush=True)
         run_remotion_node(props_path, exports_dir, stills_only=True, concurrency=args.concurrency)
@@ -134,6 +135,7 @@ def run_make(args: argparse.Namespace) -> int:
         print(f"  [qa] passed={qa_res.passed} score={qa_res.score}/10 | hook: {qa_res.hook_strength}", flush=True)
         if not qa_res.passed and qa_res.patch:
             print(f"  [qa] Hard issue detected ({qa_res.hard_issues}); applying 1x auto-patch...", flush=True)
+            needs_fresh_stills = True
             if qa_res.patch.caption_position:
                 payload["captionStyle"]["position"] = qa_res.patch.caption_position
             if qa_res.patch.caption_style:
@@ -145,7 +147,7 @@ def run_make(args: argparse.Namespace) -> int:
             props_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print("\n[Step 5b] Rendering Remotion video...", flush=True)
-    run_remotion_node(props_path, exports_dir, stills_only=False, draft=args.draft, concurrency=args.concurrency)
+    run_remotion_node(props_path, exports_dir, stills_only=False, with_stills=needs_fresh_stills, draft=args.draft, concurrency=args.concurrency)
 
     silent_mp4 = exports_dir / ("draft_video_silent.mp4" if args.draft else "full_video_silent.mp4")
     final_mp4 = exports_dir / f"{sb.job_id}.mp4"
