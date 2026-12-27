@@ -14,6 +14,7 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -91,8 +92,16 @@ if (!propsPath || !outDir) {
 const stillsOnly = flags.has("--stills-only");
 const withStills = flags.has("--with-stills") || stillsOnly;
 const isDraft = flags.has("--draft");
-const defaultConc = process.platform === "win32" ? "10" : "6";
-const concurrency = Number(getArg("--concurrency=", defaultConc));
+const cpuCount = Math.max(
+  1,
+  typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length
+);
+const defaultConc = Math.min(process.platform === "win32" ? 10 : 6, cpuCount);
+const rawConc = Number(getArg("--concurrency=", String(defaultConc)));
+const concurrency = Math.max(
+  1,
+  Math.min(Number.isFinite(rawConc) && rawConc > 0 ? Math.floor(rawConc) : defaultConc, cpuCount)
+);
 const glMode = process.platform === "win32" ? "angle" : "swangle";
 
 fs.mkdirSync(outDir, { recursive: true });

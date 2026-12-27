@@ -326,6 +326,15 @@ def test_visual_grammar_and_documentary_primitives() -> None:
     assert by_id["pt"].portrait_trio_data is not None
 
 
+def test_default_concurrency_clamped() -> None:
+    import os
+    from runner.run_local import default_concurrency
+
+    c = default_concurrency()
+    cpu = os.cpu_count() or 4
+    assert 1 <= c <= cpu, f"Expected concurrency in [1, {cpu}], got {c}"
+
+
 if __name__ == "__main__":
     test_ai_image_cap_enforced()
     test_user_clip_assignment_no_blind_repeat()
@@ -336,4 +345,5 @@ if __name__ == "__main__":
     test_rate_limit_guard_gemini_and_stock()
     test_edge_backup_voice_map()
     test_visual_grammar_and_documentary_primitives()
-    print("ALL 9 CORE TESTS PASSED!")
+    test_default_concurrency_clamped()
+    print("ALL 10 CORE TESTS PASSED!")
