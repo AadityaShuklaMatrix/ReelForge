@@ -27,23 +27,36 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = REPO_ROOT / "templates"
 
 ANALYZE_SYSTEM_PROMPT = """You are an elite short-form video director and Reverse-Engineering analyst for Instagram Reels & YouTube Shorts.
-Watch the reference vertical video carefully (both visuals and audio/speech pacing) and extract a COMPACT, REUSABLE TemplateJSON blueprint that lets us recreate the same style, hook psychology, cut pacing, visual skin, caption energy, and audio profile on ANY completely different topic.
+Watch the reference vertical video carefully (both visuals and audio/speech pacing) and extract a COMPACT, REUSABLE TemplateJSON blueprint that lets us recreate the same style, hook psychology, cut pacing, visual skin, canvas mode, caption energy, and audio profile on ANY completely different topic.
 
 CRITICAL RULES:
 1. Extract the STYLE & STRUCTURE, NEVER the specific topic facts of the reference video.
 2. Map the video's vibe cleanly to one of our 4 Remotion Theme Skins:
-   - 'editorial': dark moody navy/slate, crisp news/documentary feel, clean bold typography
+   - 'editorial': crisp editorial/case-study feel (works on BOTH warm cream grid-paper light palettes AND dark moody documentary palettes!)
    - 'bold_viral': high-contrast punchy creator style, saturated accents, big kinetic captions
    - 'comic_arcade': bright daylight comic panels, playful thick borders, pop stickers, fun energy
    - 'sleek_promo': clean modern Apple/SaaS dark or light aesthetic, floating browser/phone frames
-3. Map each beat in `pacing.beat_outline` to our 5 LEGO scene primitives:
-   - 'hook': first 2-4s kinetic attention grabber
-   - 'media': full-bleed B-roll, AI art, or user clip with dynamic zooms & word-locked callouts
-   - 'framed_showcase': floating browser/phone/news/quote card over a sleek backdrop
-   - 'stat_split': big animated metric pop OR before/after split comparison
-   - 'cta': closing punchline / comment / follow prompt
-4. Keep `id` short, lowercase snake_case (e.g. 'bold_mythbust_listicle', 'dark_tech_storyteller').
-5. Preserve any user focus notes faithfully in `user_focus_notes` and let them guide your choices.
+3. Choose `visual_style.canvas_mode` carefully:
+   - 'framed_paper': when the video stays on ONE unified light/grid-paper canvas and displays UI cards, screenshots, charts, social posts, checklists, and media inside neat rounded bordered cards!
+   - 'full_bleed': when clips/images fill the entire 9:16 screen edge-to-edge.
+4. Choose `caption_style.style`:
+   - 'minimal_dark_pill': compact solid dark pill (`#1A1A1A`) with crisp small white text (ideal for clean editorial/founder case studies).
+   - 'karaoke_pill' / 'box_pop' / 'bold_outline' / 'clean_minimal': for punchier creator captions.
+5. Map each beat in `pacing.beat_outline` (6 to 12 snappy beats for fast editorial Reels!) to our LEGO scene primitives:
+   - 'hook': opening 2-4s attention grabber (can include a live website card or metric!)
+   - 'checklist': progressive stacking rows (e.g. 'An app | No', 'Clever | No' OR numbered takeaways '1. ...', '2. ...')
+   - 'contrast_pivot': full-bleed jet-black pattern-interrupt question screen (e.g. 'So how does it *make money*?')
+   - 'framed_showcase': crisp website/app screenshot or product card with real brand badge
+   - 'social_post': authentic X/Twitter/LinkedIn post card with real logo, avatar, embedded screenshot, & reach banner
+   - 'hacker_news': authentic Hacker News list card with real orange Y logo & highlighted row
+   - 'youtube_proof': authentic YouTube showcase card with real red YouTube logo & real video thumbnails
+   - 'stepper': progressive STEP 1 -> STEP 2 -> STEP 3 flow boxes
+   - 'stat_split': animated Stripe-style rising revenue chart, stacked big-number blocks ('$500' + '3 hours'), or split comparison
+   - 'media': B-roll/photo visual (framed inside a card if canvas_mode='framed_paper', or full-bleed otherwise)
+   - 'search_cta': editorial CTA with live-typing rounded URL search bar
+   - 'cta': closing punchline / follow & save card
+6. Keep `id` short, lowercase snake_case (e.g. 'editorial_founder_case_study', 'bold_mythbust_listicle').
+7. Preserve any user focus notes faithfully in `user_focus_notes` and let them guide your choices.
 """
 
 

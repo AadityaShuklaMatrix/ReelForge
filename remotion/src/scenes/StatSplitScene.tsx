@@ -1,57 +1,264 @@
 import React from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { BrandIcon } from "../components/BrandIcons";
 import { CalloutBadge } from "../components/CalloutBadge";
 import { MotionBackdrop } from "../components/MotionBackdrop";
+import { EditorialFootnote, RichHeadline } from "../components/RichHeadline";
 import { contrastTextOn, getSkinTokens } from "../skins";
-import { CompiledScene, PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, CompiledScene, PaletteSpec, SkinType } from "../types";
 
 interface Props {
   scene: CompiledScene;
   skin: SkinType;
   palette: PaletteSpec;
+  canvasMode?: CanvasModeType;
 }
 
-export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
+function parseNumeric(s?: string | null): { prefix: string; num: number; suffix: string } | null {
+  if (!s) return null;
+  const m = s.trim().match(/^([^0-9.-]*)([0-9][0-9,.]*)(.*)$/);
+  if (!m) return null;
+  const val = parseFloat(m[2].replace(/,/g, ""));
+  if (Number.isNaN(val)) return null;
+  return { prefix: m[1], num: val, suffix: m[3] };
+}
+
+export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette, canvasMode }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tokens = getSkinTokens(skin, palette);
   const stat = scene.stat_data || { big_value: "10X", label: scene.headline };
+  const isPaper = canvasMode === "framed_paper" || tokens.bgIsLight;
 
-  const slam = spring({ frame: Math.max(0, frame - 2), fps, config: { damping: 11, stiffness: 250, mass: 0.6 } });
-  const rightIn = spring({ frame: Math.max(0, frame - 10), fps, config: { damping: 13, stiffness: 220, mass: 0.6 } });
-  const barPct = interpolate(frame, [6, 30], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const slam = spring({ frame: Math.max(0, frame - 2), fps, config: { damping: 13, stiffness: 230, mass: 0.6 } });
+  const secondIn = spring({
+    frame: Math.max(0, frame - Math.round(scene.durationFrames * 0.34)),
+    fps,
+    config: { damping: 13, stiffness: 220, mass: 0.6 },
+  });
+  const barPct = interpolate(frame, [6, 36], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
   const accent = palette.accent_color || "#FFD60A";
   const accentInk = contrastTextOn(accent);
+
+  // MODE A: Animated Stripe-Style Rising Revenue / Growth Chart Card!
+  if (stat.chart_mode) {
+    const prog = interpolate(frame, [6, Math.max(28, scene.durationFrames - 22)], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+    const startP = parseNumeric(stat.chart_start_val || "$523");
+    const endP = parseNumeric(stat.big_value || "$35,000");
+    let displayCounter = stat.big_value;
+    if (startP && endP) {
+      // Smooth exponential growth curve matching SaaS MRR takeoff
+      const eased = Math.pow(prog, 1.55);
+      const cur = Math.round(startP.num + (endP.num - startP.num) * eased);
+      displayCounter = `${endP.prefix}${cur.toLocaleString("en-US")}${endP.suffix}`;
+    }
+
+    const pts = [
+      [0, 260],
+      [90, 255],
+      [180, 246],
+      [270, 224],
+      [360, 195],
+      [450, 152],
+      [540, 108],
+      [630, 56],
+      [720, 18],
+    ];
+    const lineD = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x} ${y}`).join(" ");
+    const areaD = `${lineD} L 720 280 L 0 280 Z`;
+    const clipW = Math.max(12, Math.round(720 * prog));
+
+    return (
+      <AbsoluteFill>
+        <MotionBackdrop skin={skin} palette={palette} canvasMode={canvasMode} />
+        <AbsoluteFill
+          style={{
+            padding: "215px 96px 435px 72px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 26,
+          }}
+        >
+          <div style={{ width: "100%", opacity: slam }}>
+            <RichHeadline text={scene.headline} accentColor={accent} tokens={tokens} fontSize={52} />
+          </div>
+
+          <div
+            style={{
+              width: "100%",
+              background: "#FFFFFF",
+              borderRadius: 22,
+              border: `2px solid ${tokens.borderColor}`,
+              boxShadow: tokens.cardShadow,
+              padding: "32px 34px 26px 34px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 18,
+              transform: `scale(${0.94 + 0.06 * slam})`,
+              opacity: slam,
+            }}
+          >
+            {/* Header row with real Brand Icon */}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                <BrandIcon brand={stat.chart_brand || scene.brand_icon || "stripe"} size={38} />
+                <div style={{ fontFamily: tokens.bodyFont, fontSize: 28, fontWeight: 600, color: "#475569" }}>
+                  {stat.chart_subtitle || "Monthly revenue"}
+                </div>
+              </div>
+              {stat.chart_date_range && (
+                <div style={{ fontFamily: tokens.monoFont, fontSize: 20, color: "#94A3B8" }}>
+                  {stat.chart_date_range}
+                </div>
+              )}
+            </div>
+
+            {/* Live Counting Hero Value */}
+            <div
+              style={{
+                fontFamily: tokens.displayFont,
+                fontSize: 84,
+                fontWeight: 700,
+                letterSpacing: -2,
+                color: "#111827",
+                lineHeight: 1.02,
+              }}
+            >
+              {displayCounter}
+            </div>
+
+            {/* Animated Rising Chart */}
+            <svg width="100%" height="280" viewBox="0 0 720 280" style={{ overflow: "visible" }}>
+              <defs>
+                <clipPath id="rfChartClip">
+                  <rect x="0" y="0" width={clipW} height="280" />
+                </clipPath>
+                <linearGradient id="rfChartGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#635BFF" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="#635BFF" stopOpacity="0.01" />
+                </linearGradient>
+              </defs>
+              {/* Faint gridlines */}
+              {[70, 140, 210].map((y) => (
+                <line key={y} x1="0" y1={y} x2="720" y2={y} stroke="#E2E8F0" strokeWidth="1.5" strokeDasharray="6 6" />
+              ))}
+              <g clipPath="url(#rfChartClip)">
+                <path d={areaD} fill="url(#rfChartGrad)" />
+                <path d={lineD} fill="none" stroke="#635BFF" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round" />
+              </g>
+            </svg>
+
+            <div style={{ fontFamily: tokens.monoFont, fontSize: 18, color: "#94A3B8", textAlign: "center", letterSpacing: 1.6 }}>
+              {scene.footnote || "ILLUSTRATION"}
+            </div>
+          </div>
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
+
+  // MODE B: Editorial Stacked Big-Number Blocks (e.g. "$500" white card + "3 hours" peach card!)
+  if (stat.stack_mode && stat.compare_left && stat.compare_right) {
+    return (
+      <AbsoluteFill>
+        <MotionBackdrop skin={skin} palette={palette} canvasMode={canvasMode} />
+        <AbsoluteFill
+          style={{
+            padding: "215px 96px 435px 72px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 24,
+          }}
+        >
+          <div style={{ width: "100%", opacity: slam }}>
+            <RichHeadline text={scene.headline} accentColor={accent} tokens={tokens} fontSize={52} />
+          </div>
+
+          <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 20, marginTop: 10 }}>
+            <div
+              style={{
+                width: "100%",
+                background: tokens.cardBg,
+                borderRadius: 22,
+                border: `2px solid ${tokens.borderColor}`,
+                boxShadow: tokens.cardShadow,
+                padding: "46px 36px",
+                textAlign: "center",
+                transform: `translateY(${(1 - slam) * 32}px)`,
+                opacity: slam,
+              }}
+            >
+              <div style={{ fontFamily: tokens.monoFont, fontSize: 22, letterSpacing: 1.8, color: tokens.mutedInk, textTransform: "uppercase" }}>
+                {stat.compare_left}
+              </div>
+              <div style={{ fontFamily: tokens.displayFont, fontSize: 108, fontWeight: 700, color: tokens.inkColor, lineHeight: 1.05, marginTop: 8 }}>
+                {stat.compare_left_val || stat.big_value}
+              </div>
+            </div>
+
+            <div
+              style={{
+                width: "100%",
+                background: accent,
+                borderRadius: 22,
+                border: `2px solid ${tokens.borderColor}`,
+                boxShadow: tokens.cardShadow,
+                padding: "46px 36px",
+                textAlign: "center",
+                transform: `translateY(${(1 - secondIn) * 40}px) scale(${0.95 + 0.05 * secondIn})`,
+                opacity: secondIn,
+              }}
+            >
+              <div style={{ fontFamily: tokens.monoFont, fontSize: 22, letterSpacing: 1.8, color: accentInk, opacity: 0.78, textTransform: "uppercase" }}>
+                {stat.compare_right}
+              </div>
+              <div style={{ fontFamily: tokens.displayFont, fontSize: 104, fontWeight: 700, color: accentInk, lineHeight: 1.05, marginTop: 8 }}>
+                {stat.compare_right_val || "FAST"}
+              </div>
+            </div>
+          </div>
+
+          <EditorialFootnote text={scene.footnote} tokens={tokens} />
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
+
   const hasCompare = Boolean(stat.compare_left && stat.compare_right);
 
   return (
     <AbsoluteFill>
-      <MotionBackdrop skin={skin} palette={palette} />
+      <MotionBackdrop skin={skin} palette={palette} canvasMode={canvasMode} />
 
       <AbsoluteFill
         style={{
-          padding: "200px 104px 540px 64px",
+          padding: "210px 96px 460px 72px",
           display: "flex",
           flexDirection: "column",
           justifyContent: "center",
-          gap: 28,
+          gap: 26,
         }}
       >
         {scene.subtext && (
           <div
             style={{
-              alignSelf: "flex-start",
+              alignSelf: isPaper ? "center" : "flex-start",
               background: accent,
               color: accentInk,
               fontFamily: tokens.displayFont,
-              fontSize: 28,
-              fontWeight: 900,
+              fontSize: 26,
+              fontWeight: 800,
               textTransform: "uppercase",
               letterSpacing: 1.2,
               padding: "8px 22px",
               borderRadius: 999,
-              border: tokens.isLight ? "3px solid #111827" : "none",
+              border: tokens.bgIsLight ? `2px solid ${tokens.borderColor}` : "none",
             }}
           >
             {scene.subtext}
@@ -60,37 +267,33 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
 
         {hasCompare ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
-            <div
-              style={{
-                fontFamily: tokens.displayFont,
-                fontSize: 52,
-                fontWeight: 900,
-                lineHeight: 1.1,
-                color: tokens.bgIsLight ? "#111827" : "#FFFFFF",
-                textShadow: tokens.bgIsLight ? "none" : "0 6px 20px rgba(0,0,0,0.5)",
-              }}
-            >
-              {scene.headline}
-            </div>
+            <RichHeadline
+              text={scene.headline}
+              accentColor={accent}
+              tokens={tokens}
+              fontSize={52}
+              align={isPaper ? "center" : "left"}
+            />
 
-            {/* Top / Before Card */}
+            {/* Top / Before Card — FIXED light-mode contrast using tokens.cardBg & tokens.inkColor! */}
             <div
               style={{
-                transform: `translateX(${(1 - slam) * -80}px)`,
+                transform: `translateX(${(1 - slam) * -70}px)`,
                 opacity: slam,
-                background: tokens.isLight ? "#F8FAFC" : "rgba(255,255,255,0.08)",
+                background: tokens.cardBg,
                 borderRadius: tokens.cardRadius,
-                border: `${tokens.borderWidth}px solid ${tokens.isLight ? "#111827" : "rgba(255,255,255,0.18)"}`,
+                border: `${tokens.borderWidth}px solid ${tokens.borderColor}`,
+                boxShadow: tokens.cardShadow,
                 padding: "30px 32px",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
               }}
             >
-              <div style={{ fontFamily: tokens.bodyFont, fontSize: 34, fontWeight: 800, color: tokens.isLight ? "#475569" : "#CBD5E1" }}>
+              <div style={{ fontFamily: tokens.bodyFont, fontSize: 34, fontWeight: 700, color: tokens.mutedInk }}>
                 {stat.compare_left}
               </div>
-              <div style={{ fontFamily: tokens.displayFont, fontSize: 54, fontWeight: 900, color: tokens.isLight ? "#111827" : "#FFFFFF" }}>
+              <div style={{ fontFamily: tokens.displayFont, fontSize: 52, fontWeight: 700, color: tokens.inkColor }}>
                 {stat.compare_left_val || "OLD"}
               </div>
             </div>
@@ -98,11 +301,11 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
             {/* Bottom / After Winner Card */}
             <div
               style={{
-                transform: `translateX(${(1 - rightIn) * 80}px) scale(${0.95 + 0.05 * rightIn})`,
-                opacity: rightIn,
+                transform: `translateX(${(1 - secondIn) * 70}px) scale(${0.95 + 0.05 * secondIn})`,
+                opacity: secondIn,
                 background: accent,
                 borderRadius: tokens.cardRadius,
-                border: `${tokens.borderWidth}px solid ${tokens.isLight ? "#111827" : "#FFFFFF"}`,
+                border: `${tokens.borderWidth}px solid ${tokens.bgIsLight ? tokens.borderColor : "#FFFFFF"}`,
                 boxShadow: tokens.cardShadow,
                 padding: "36px 32px",
                 display: "flex",
@@ -110,10 +313,10 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
                 alignItems: "center",
               }}
             >
-              <div style={{ fontFamily: tokens.bodyFont, fontSize: 36, fontWeight: 900, color: accentInk }}>
+              <div style={{ fontFamily: tokens.bodyFont, fontSize: 36, fontWeight: 800, color: accentInk }}>
                 {stat.compare_right}
               </div>
-              <div style={{ fontFamily: tokens.displayFont, fontSize: 64, fontWeight: 900, color: accentInk }}>
+              <div style={{ fontFamily: tokens.displayFont, fontSize: 60, fontWeight: 800, color: accentInk }}>
                 {stat.compare_right_val || stat.big_value}
               </div>
             </div>
@@ -126,7 +329,7 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
               border: `${tokens.borderWidth}px solid ${tokens.borderColor}`,
               boxShadow: tokens.cardShadow,
               padding: "52px 42px",
-              transform: `scale(${0.75 + 0.25 * slam})`,
+              transform: `scale(${0.82 + 0.18 * slam})`,
               opacity: slam,
               display: "flex",
               flexDirection: "column",
@@ -136,11 +339,10 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
             <div
               style={{
                 fontFamily: tokens.displayFont,
-                fontSize: stat.big_value.length > 6 ? 104 : 138,
-                fontWeight: 900,
+                fontSize: stat.big_value.length > 6 ? 100 : 132,
+                fontWeight: 800,
                 lineHeight: 0.98,
-                color: accent,
-                textShadow: tokens.isLight ? "5px 5px 0 #111827" : `0 12px 36px ${accent}55`,
+                color: tokens.bgIsLight ? tokens.inkColor : accent,
               }}
             >
               {stat.big_value}
@@ -148,21 +350,20 @@ export const StatSplitScene: React.FC<Props> = ({ scene, skin, palette }) => {
             <div
               style={{
                 fontFamily: tokens.bodyFont,
-                fontSize: 40,
-                fontWeight: 800,
-                lineHeight: 1.2,
-                color: tokens.bgIsLight ? "#111827" : "#FFFFFF",
-                textShadow: tokens.bgIsLight ? "none" : "0 6px 20px rgba(0,0,0,0.5)",
+                fontSize: 38,
+                fontWeight: 700,
+                lineHeight: 1.22,
+                color: tokens.mutedInk,
               }}
             >
-              {stat.label || scene.headline}
+              {stat.label || scene.headline.replace(/\*/g, "")}
             </div>
             <div
               style={{
                 width: "100%",
-                height: 16,
+                height: 14,
                 borderRadius: 99,
-                background: tokens.isLight ? "#E2E8F0" : "rgba(255,255,255,0.12)",
+                background: tokens.bgIsLight ? "#E2E8F0" : "rgba(255,255,255,0.12)",
                 overflow: "hidden",
               }}
             >

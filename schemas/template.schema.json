@@ -79,7 +79,14 @@
             "media",
             "framed_showcase",
             "stat_split",
-            "cta"
+            "cta",
+            "checklist",
+            "social_post",
+            "hacker_news",
+            "youtube_proof",
+            "stepper",
+            "contrast_pivot",
+            "search_cta"
           ],
           "title": "Preferred Scene Type",
           "type": "string"
@@ -107,7 +114,8 @@
             "karaoke_pill",
             "box_pop",
             "bold_outline",
-            "clean_minimal"
+            "clean_minimal",
+            "minimal_dark_pill"
           ],
           "title": "Style",
           "type": "string"
@@ -128,7 +136,7 @@
         },
         "max_words_per_chunk": {
           "default": 3,
-          "maximum": 3,
+          "maximum": 4,
           "minimum": 1,
           "title": "Max Words Per Chunk",
           "type": "integer"
@@ -180,7 +188,7 @@
       "properties": {
         "target_duration_sec": {
           "default": 35,
-          "maximum": 65,
+          "maximum": 85,
           "minimum": 12,
           "title": "Target Duration Sec",
           "type": "integer"
@@ -203,7 +211,7 @@
           "items": {
             "$ref": "#/$defs/BeatOutlineItem"
           },
-          "maxItems": 9,
+          "maxItems": 14,
           "minItems": 3,
           "title": "Beat Outline",
           "type": "array"
@@ -258,9 +266,22 @@
             "motion_graphic",
             "stock_video",
             "ai_image",
-            "user_clip"
+            "user_clip",
+            "web_screenshot",
+            "hn_proof",
+            "youtube_proof"
           ],
           "title": "Default Media Mode",
+          "type": "string"
+        },
+        "canvas_mode": {
+          "default": "full_bleed",
+          "description": "Use 'framed_paper' for unified grid-paper/card-first editorial styles where visuals sit inside crisp bordered cards; 'full_bleed' for dark cinematic/viral videos.",
+          "enum": [
+            "full_bleed",
+            "framed_paper"
+          ],
+          "title": "Canvas Mode",
           "type": "string"
         }
       },

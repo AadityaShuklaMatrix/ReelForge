@@ -1,47 +1,61 @@
 """
-Milestone 1B (Part 1) — Storyboard Planner.
-Turns a compact TemplateJSON (~600 tokens) + any brand-new topic (+ optional user clips)
-into a strict StoryboardJSON mapped onto our 5 LEGO Remotion scene primitives.
-Enforces the smart AI-image cap deterministically so per-video costs stay low.
+Milestone 1B + A2 — Storyboard Planner.
+Turns a compact TemplateJSON (~800 tokens) + any brand-new topic (+ optional user clips)
+into a rich, fast-paced StoryboardJSON mapped onto our Remotion LEGO scene & proof primitives.
+Enforces AI-image caps, required nested card specs, and non-repeating media deterministically.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import re
 import sys
 import time
 from pathlib import Path
 
-from runner.gemini_client import DEFAULT_LLM_MODEL, generate_structured, load_env_value
-from runner.models import StoryboardJSON, TemplateJSON
+from runner.gemini_client import DEFAULT_LLM_MODEL, generate_structured
+from runner.models import (
+    ChecklistDataSpec,
+    ChecklistItemSpec,
+    FrameDataSpec,
+    SearchCtaSpec,
+    SocialPostSpec,
+    StatDataSpec,
+    StepperDataSpec,
+    StepperItemSpec,
+    StoryboardJSON,
+    TemplateJSON,
+)
 
-PLAN_SYSTEM_PROMPT = """You are a viral short-form video writer and director for Instagram Reels & YouTube Shorts.
-Given a compact TemplateJSON (style, hook pattern, pacing, skin, caption style, audio profile) and a NEW topic,
-write a complete, high-retention StoryboardJSON mapped onto our 5 Remotion LEGO scene primitives:
+PLAN_SYSTEM_PROMPT = """You are an elite short-form video writer and motion director for Instagram Reels & YouTube Shorts.
+Given a compact TemplateJSON (style, hook pattern, pacing, skin, canvas_mode, caption style, audio profile) and a NEW topic,
+write a tight, high-retention StoryboardJSON mapped onto our Remotion LEGO scene & real-proof primitives.
 
-SCENE PRIMITIVES:
-1. 'hook' — First 2-4 seconds. Grab attention immediately using the template's hook_strategy. No slow intros!
-2. 'media' — Full-bleed vertical visual (stock_video, ai_image, or user_clip) with dynamic motion & optional word-locked callout badge.
-3. 'framed_showcase' — Floating browser window, phone mockup, news headline card, or quote card over a sleek backdrop. MUST set `frame_data`.
-4. 'stat_split' — Big animated stat/metric pop (e.g. '$3.2T', '94%', '10X') OR Before/After split comparison. MUST set `stat_data`.
-5. 'cta' — Short 2-4 second punchy closing thought + comment/follow prompt.
+SCENE PRIMITIVES (use a rich variety so no two consecutive scenes look identical!):
+1. 'hook' — Opening 2.5–4s attention grabber. For product/founder/website stories, set `media_source='web_screenshot'` + `media_query='<real domain>'` + `brand_icon='<domain or brand>'` + `proof_banner='<Product Name · Metric>'` so the hook opens immediately with real visual proof instead of a blank screen!
+2. 'stat_split' — Three powerful modes (MUST set `stat_data`):
+   - Animated rising revenue/growth chart (`chart_mode=True`, `chart_brand='stripe'`, `chart_subtitle='Monthly revenue'`, `chart_start_val='$523'`, `big_value='$35,000'`)
+   - Editorial stacked big-number blocks (`stack_mode=True`, `compare_left='A MONTH TO RUN'`, `compare_left_val='$500'`, `compare_right='A MONTH TO LOOK AFTER'`, `compare_right_val='3 hours'`)
+   - Classic Before/After split comparison (`compare_left`, `compare_right`, `compare_left_val`, `compare_right_val`)
+3. 'checklist' — Progressive word-locked stacking rows (MUST set `checklist_data` with 2–4 items). Great for myth-busting (`An app | No`, `Clever | No`), team split (`Viktor | Design`, `Pontus | Code`), or numbered advice (`hero_banner='Just start.'`, `numbered=True`, items `'You learn something'`, `'You take the next step'`). Set each item's `trigger_keyword` to a single lowercase spoken word in this scene's `narration`!
+4. 'contrast_pivot' — Punchy 1.8–2.8s FULL-BLEED JET-BLACK pattern-interrupt question screen (e.g. `"So why did it *explode*?"` or `"So how does it *make money*?"`). Use 1–2 per storytelling Reel to reset viewer attention! Set `media_source='motion_graphic'`.
+5. 'framed_showcase' — Crisp bordered website/app showcase card (MUST set `frame_data`). Prefer `media_source='web_screenshot'` with `media_query='<real domain>'` whenever discussing a real website/product!
+6. 'social_post' — Authentic X / LinkedIn / Reddit post card (MUST set `social_data`) with real brand logo (`𝕏`), author name, `@handle`, 2–4 crisp bullet lines, optional `attach_url` (real live website screenshot embedded inside the tweet!), and `highlight_banner` (e.g. `'1.1M views in 48 hours'`). Set `media_source='motion_graphic'`.
+7. 'hacker_news' — Authentic Hacker News front-page card with real orange `Y` logo & REAL Algolia-fetched HN rows! MUST set `media_source='hn_proof'` and `media_query='<short HN search query like Cursor Directory>'`.
+8. 'youtube_proof' — Authentic YouTube coverage card with real red YouTube logo & REAL video thumbnails! MUST set `media_source='youtube_proof'` and `media_query='<short YouTube search query>'`, plus optional `proof_banner`.
+9. 'stepper' — Progressive 2–4 step horizontal boxes (MUST set `stepper_data`, e.g. `1: Find`, `2: Copy`, `3: Paste` with `highlight=True` on the final step and word-locked `trigger_keyword`s). Can also set `media_source='web_screenshot'` to show the live site above the steps!
+10. 'media' — Visual B-roll/photo scene (`stock_video`, `ai_image`, `user_clip`, or `web_screenshot`). In `framed_paper` canvas mode, media is automatically framed neatly inside a bordered card on the cream paper canvas!
+11. 'search_cta' — High-craft editorial closing CTA with a live-typing rounded URL search bar (MUST set `search_cta_data` with `url_to_type`).
+12. 'cta' — Punchy closing follow/save card.
 
-WRITING & VISUAL RULES:
-- Plain, punchy, spoken everyday English (~150-175 WPM). Short sentences. Zero corporate fluff!
-- Spell out numbers and symbols naturally in `narration` for clean TTS (e.g., "three trillion dollars", "ninety four percent", "ten times faster"), while keeping short punchy symbols in `headline` and `stat_data.big_value` (e.g., "$3T", "94%", "10X").
-- Scene `id`s must be lowercase snake_case: start with 'hook', then 'scene_1', 'scene_2', ..., end with 'cta'.
-- Keep `headline` <= 42 characters and `subtext` <= 32 characters so nothing ever clips on 9:16 screens.
-- For `callout`:
-  - `label`: short punchy 2-4 word badge OR exact keyboard shortcut (e.g. 'CTRL + SHIFT + T', 'CMD + K', 'TAB TO SEARCH', '10X FASTER').
-  - `trigger_keyword`: MUST be the FIRST real lowercase word spoken when that shortcut/tool/reveal starts in `narration` (for example: for "Press control shift T to revive closed tabs" with label "CTRL + SHIFT + T", set `trigger_keyword` to "control" — NEVER a later word like "revive"!).
-- MEDIA SOURCE BUDGETING:
-  - Prefer `motion_graphic` for 'hook', 'stat_split', and 'cta' (fast, crisp, $0).
-  - Use `ai_image` ONLY for up to MAX_AI_IMAGES most visually dramatic hero scenes (write vivid vertical 9:16 editorial/cinematic prompts with NO text inside the image!).
-  - Use `stock_video` (2-4 word concrete visual search query for Pixabay/Coverr/Openverse/Wikimedia) or `motion_graphic` for other scenes. Give every `stock_video` scene a DIFFERENT search query so no two scenes ever show the same footage!
-  - If USER_CLIPS are provided, assign each unique clip filename to at most ONE scene unless a clip is long enough for multiple cuts; NEVER repeat the same short clip across scenes!
-- Keep total scene count between 4 and 7 scenes so total duration matches the template's target duration cleanly.
+WRITING, PACING & EDITORIAL CRAFT RULES:
+- **Snappy 2.5–5s Rhythm:** For storytelling/editorial Reels (`framed_paper`), write **8 to 11 crisp, tight scenes** (~1–2 short sentences per scene, ~3–5s each) instead of 5 long slow scenes!
+- **Inline Highlighted Headlines:** Keep `headline` <= 42 chars. Wrap the 1–3 punchiest words in `*asterisks*` (e.g. `"Built in *3 hours*"`, `"Scaled to *$35K a month*"`, `"Then *Hacker News*"`, `"So how does it *make money*?"`).
+- **Real Proof First:** Whenever the topic mentions a real website/product, X/Twitter launch, Hacker News, YouTube, Stripe, or GitHub, USE the dedicated proof primitive (`web_screenshot`, `social_post`, `hacker_news`, `youtube_proof`, `stat_split` with `chart_brand`) and set `brand_icon` instead of generic stock B-roll!
+- **Plain Spoken English (~160–185 WPM):** Short, conversational sentences. Spell out numbers and symbols naturally in `narration` for clean TTS (`"thirty five thousand dollars a month"`, `"one point one million views"`), while using crisp symbols in `headline` & card labels (`"$35K/mo"`, `"1.1M views"`).
+- **Exact Word-Locked Triggers:** Every `callout.trigger_keyword`, `checklist_data.items[i].trigger_keyword`, and `stepper_data.steps[i].trigger_keyword` MUST be a single lowercase word that literally appears in that scene's `narration`!
+- **Canvas & Caption Fidelity:** Preserve `template.visual_style.canvas_mode`, `template.skin`, `template.palette` colors, and `template.caption_style`.
+- **Media Budgeting:** Use `ai_image` ONLY up to MAX_AI_IMAGES. Give every `stock_video` scene a DIFFERENT 2–4 word visual query. NEVER repeat the same short user clip across scenes.
 """
 
 
@@ -50,8 +64,12 @@ def enforce_budget_and_consistency(
     max_ai_images: int,
     user_clips: list[Path],
     has_stock: bool = True,
+    template: TemplateJSON | None = None,
 ) -> StoryboardJSON:
-    """Deterministically enforce AI image cap, required nested fields, and non-repeating user clip mapping."""
+    """Deterministically enforce AI image cap, canvas_mode, required nested specs, and non-repeating user clips."""
+    if template is not None:
+        sb.canvas_mode = template.visual_style.canvas_mode
+
     user_clip_names = [p.name for p in user_clips]
     if user_clip_names:
         assigned = 0
@@ -60,14 +78,12 @@ def enforce_budget_and_consistency(
             if sc.media_source == "user_clip":
                 chosen = sc.media_query if sc.media_query in user_clip_names else user_clip_names[assigned % len(user_clip_names)]
                 if chosen in used_names and len(user_clip_names) == 1:
-                    # Avoid assigning a single clip to multiple scenes blindly; let fresh stock/motion fill the rest
                     sc.media_source = "stock_video" if has_stock else "motion_graphic"
-                    sc.media_query = sc.headline[:28]
+                    sc.media_query = sc.headline.replace("*", "")[:28]
                     continue
                 sc.media_query = chosen
                 used_names.add(chosen)
                 assigned += 1
-        # If model forgot to use supplied clips, attach each supplied clip once to a middle scene
         if assigned == 0:
             for sc in sb.scenes:
                 if sc.type in ("media", "framed_showcase"):
@@ -88,14 +104,56 @@ def enforce_budget_and_consistency(
                     words = [w for w in re.findall(r"[A-Za-z]+", sc.media_query) if len(w) > 3]
                     sc.media_query = " ".join(words[:3]) or sb.topic[:28]
 
-    # Guarantee required sub-objects for stat_split & framed_showcase
-    for sc in sb.scenes:
+    # Guarantee required nested objects & clean scene IDs (never crash Remotion on missing optional fields)
+    seen_ids: set[str] = set()
+    for idx, sc in enumerate(sb.scenes):
         if sc.type == "stat_split" and sc.stat_data is None:
-            sc.type = "media"
+            sc.stat_data = StatDataSpec(big_value="10X", label=sc.headline.replace("*", "")[:34])
         if sc.type == "framed_showcase" and sc.frame_data is None:
-            from runner.models import FrameDataSpec
-            sc.frame_data = FrameDataSpec(frame_kind="news_card", url_or_source=sb.title[:28])
-        sc.id = re.sub(r"[^a-z0-9_]+", "_", sc.id.lower()).strip("_") or "scene"
+            sc.frame_data = FrameDataSpec(frame_kind="browser", url_or_source=sc.media_query or sb.title[:28])
+        if sc.type == "checklist" and sc.checklist_data is None:
+            sc.checklist_data = ChecklistDataSpec(
+                items=[
+                    ChecklistItemSpec(label=sc.headline.replace("*", "")[:24], badge="Key"),
+                    ChecklistItemSpec(label=sc.subtext or "Keep it simple", badge="Yes", highlight=True),
+                ]
+            )
+        if sc.type == "social_post" and sc.social_data is None:
+            sc.social_data = SocialPostSpec(
+                platform="x",
+                author_name=sb.title[:24],
+                handle="@founder",
+                body_lines=[sc.narration[:110]],
+            )
+        if sc.type == "stepper" and sc.stepper_data is None:
+            sc.stepper_data = StepperDataSpec(
+                steps=[
+                    StepperItemSpec(step_num=1, title="Start"),
+                    StepperItemSpec(step_num=2, title="Build"),
+                    StepperItemSpec(step_num=3, title="Ship", highlight=True),
+                ]
+            )
+        if sc.type == "search_cta" and sc.search_cta_data is None:
+            sc.search_cta_data = SearchCtaSpec(url_to_type=sc.media_query or "reelforge.app")
+        if sc.type == "hacker_news":
+            sc.media_source = "hn_proof"
+            if not sc.media_query:
+                sc.media_query = sb.title[:36]
+        if sc.type == "youtube_proof":
+            sc.media_source = "youtube_proof"
+            if not sc.media_query:
+                sc.media_query = sb.title[:36]
+        if sc.type == "contrast_pivot":
+            sc.media_source = "motion_graphic"
+
+        base_id = re.sub(r"[^a-z0-9_]+", "_", sc.id.lower()).strip("_") or f"scene_{idx}"
+        cand = base_id
+        n = 2
+        while cand in seen_ids:
+            cand = f"{base_id}_{n}"
+            n += 1
+        sc.id = cand
+        seen_ids.add(cand)
 
     return sb
 
@@ -112,7 +170,6 @@ def plan_storyboard(
 ) -> tuple[StoryboardJSON, dict]:
     t0 = time.time()
     clips = user_clips or []
-    # Free stock is always available via keyless Openverse/Wikimedia (+ optional Pixabay/Coverr video keys)
     has_stock = True
 
     if not job_id:
@@ -130,6 +187,9 @@ def plan_storyboard(
         f"JOB_ID: {job_id}\n"
         f"NEW TOPIC: {topic}\n"
         f"MAX_AI_IMAGES: {max_ai_images}\n"
+        "SMART_PROOF_AVAILABLE: yes — you can use live `web_screenshot` (any public domain like 'cursor.directory'), "
+        "real `hn_proof` (Algolia Hacker News search), real `youtube_proof` (YouTube thumbnails), real `social_post` (X logo + avatar + attached site screenshot), "
+        "and real `brand_icon` logos ('x', 'stripe', 'cursor', 'hackernews', 'youtube', 'github', or any domain)!\n"
         "FREE_STOCK_AVAILABLE: yes (Pixabay/Coverr/Openverse/Wikimedia — provide concrete 2-4 word visual queries, unique per scene)\n"
         f"{clip_info}\n"
         f"EXTRA TWEAK NOTES: {tweak_notes.strip() or '(none)'}\n\n"
@@ -148,7 +208,9 @@ def plan_storyboard(
     sb.job_id = job_id
     sb.template_id = template.id
     sb.topic = topic
-    sb = enforce_budget_and_consistency(sb, max_ai_images=max_ai_images, user_clips=clips, has_stock=has_stock)
+    sb = enforce_budget_and_consistency(
+        sb, max_ai_images=max_ai_images, user_clips=clips, has_stock=has_stock, template=template
+    )
 
     if out_path:
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,10 +219,11 @@ def plan_storyboard(
     dt = time.time() - t0
     ai_used = sum(1 for s in sb.scenes if s.media_source == "ai_image")
     stock_used = sum(1 for s in sb.scenes if s.media_source == "stock_video")
+    proof_used = sum(1 for s in sb.scenes if s.media_source in ("web_screenshot", "hn_proof", "youtube_proof") or s.type == "social_post")
     clip_used = sum(1 for s in sb.scenes if s.media_source == "user_clip")
     print(
         f"  [plan] DONE in {dt:.1f}s -> {len(sb.scenes)} scenes "
-        f"(ai_image={ai_used}, stock={stock_used}, user_clip={clip_used})",
+        f"(proof={proof_used}, stock={stock_used}, ai_image={ai_used}, user_clip={clip_used})",
         flush=True,
     )
     return sb, usage

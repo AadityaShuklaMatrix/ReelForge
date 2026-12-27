@@ -1,0 +1,78 @@
+{
+  "id": "cursor_dir_style",
+  "name": "Indie Founder Case Study",
+  "category": "storytelling",
+  "skin": "editorial",
+  "summary": "Fast-paced indie startup case study featuring a grid-paper background, minimal UI showcases, and clean highlighted text pills.",
+  "hook_strategy": {
+    "pattern": "curiosity_gap",
+    "duration_sec": 3.0,
+    "opening_visual": "Grid paper background with minimalist metric card pop-up 'Built in 3 hours' and creator talking head in lower third.",
+    "spoken_formula": "Someone built a [product] in [time] and scaled it to [revenue]."
+  },
+  "pacing": {
+    "target_duration_sec": 45,
+    "avg_cut_interval_sec": 2.2,
+    "words_per_minute": 180,
+    "beat_outline": [
+      {
+        "role": "hook",
+        "target_sec": 3.0,
+        "preferred_scene_type": "hook",
+        "visual_note": "Pop-up UI card showing rapid growth metric with highlighted word pill."
+      },
+      {
+        "role": "setup",
+        "target_sec": 6.0,
+        "preferred_scene_type": "media",
+        "visual_note": "Transition to founder profile and origin context."
+      },
+      {
+        "role": "point",
+        "target_sec": 12.0,
+        "preferred_scene_type": "framed_showcase",
+        "visual_note": "UI screenshot highlighting specific product mechanism or rules."
+      },
+      {
+        "role": "proof",
+        "target_sec": 12.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Split card showcasing distribution milestones and revenue model."
+      },
+      {
+        "role": "twist",
+        "target_sec": 8.0,
+        "preferred_scene_type": "media",
+        "visual_note": "Simple operational costs and founder advice breakdown."
+      },
+      {
+        "role": "cta",
+        "target_sec": 4.0,
+        "preferred_scene_type": "cta",
+        "visual_note": "Clean URL browser bar prompt for free guide/resource."
+      }
+    ]
+  },
+  "visual_style": {
+    "bg_primary": "#F7F4EF",
+    "bg_secondary": "#EAE3D9",
+    "accent_color": "#E5A984",
+    "text_color": "#1A1A1A",
+    "transition_style": "hard_cut",
+    "default_media_mode": "stock_video"
+  },
+  "caption_style": {
+    "style": "karaoke_pill",
+    "position": "lower_third",
+    "highlight_color": "#E5A984",
+    "max_words_per_chunk": 3
+  },
+  "audio_profile": {
+    "voice_name": "Puck",
+    "voice_style": "Calm, analytical, clear indie founder storytelling delivery with crisp pauses.",
+    "voice_tempo": 1.15,
+    "music_mood": "chill",
+    "sfx_intensity": "subtle"
+  },
+  "user_focus_notes": "Imitate this exact visual style, pacing, hook energy, captions, and storytelling rhythm"
+}

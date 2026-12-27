@@ -17,13 +17,13 @@ from runner.gemini_client import DEFAULT_LLM_MODEL, generate_structured
 
 class QAPatch(BaseModel):
     caption_position: Literal["lower_third", "center"] | None = None
-    caption_style: Literal["karaoke_pill", "box_pop", "bold_outline", "clean_minimal"] | None = None
+    caption_style: Literal["karaoke_pill", "box_pop", "bold_outline", "clean_minimal", "minimal_dark_pill"] | None = None
     shorten_headlines: bool = False
 
 
 class QAResult(BaseModel):
-    passed: bool = Field(description="True unless there is a hard visual failure like clipped/overlapping text or unreadable contrast.")
-    score: int = Field(ge=1, le=10, description="Overall visual polish score out of 10.")
+    passed: bool = Field(description="True unless there is a hard visual failure like clipped/overlapping text, unreadable contrast, or broken blank cards.")
+    score: int = Field(ge=1, le=10, description="Overall visual polish score out of 10. Deduct points if cards look empty/repetitive or contrast is weak.")
     hook_strength: str = Field(description="One-sentence assessment of the opening frame.")
     caption_readability: str = Field(description="One-sentence check on caption legibility, safe zones, and contrast.")
     hard_issues: list[str] = Field(default_factory=list, description="List of blocking defects only; empty if passed=True.")
@@ -34,13 +34,13 @@ class QAResult(BaseModel):
 QA_SYSTEM_PROMPT = """You are a strict Visual QA inspector for 9:16 Instagram Reels and YouTube Shorts.
 You are inspecting a 3x2 contact sheet grid showing 6 key frames across the video (Hook -> Mid scenes -> CTA).
 
-Check carefully for HARD FAILURES ONLY:
+Check carefully for HARD FAILURES ONLY (set passed=False if ANY occur):
 - Text cut off at left/right/top/bottom edges
-- Captions colliding directly on top of a headline or stat box so words become unreadable
-- Unreadable low-contrast text (e.g. light text on bright white background)
-- Broken/blank black frames where content failed to load
+- Captions colliding directly on top of a headline, card, or stat box so words become unreadable
+- Unreadable low-contrast text ANYWHERE on a card (e.g., white or very pale text on a cream/light background, or dark text on a dark card!)
+- Broken/blank empty frames where content failed to load
 
-Do NOT fail for minor aesthetic preferences if the text is clean, high-contrast, readable, and inside 9:16 safe zones.
+Also grade `score` honestly (do NOT hand out 10/10 if cards look repetitive, bare, or have weak visual hierarchy).
 """
 
 

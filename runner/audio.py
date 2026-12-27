@@ -305,6 +305,33 @@ def align_words_to_scenes(
             if callout_frame is None:
                 callout_frame = max(10, int(df * 0.28))
 
+        # Word-locked progressive trigger frames for checklist items & stepper steps
+        item_triggers: list[int] = []
+        sub_items = (
+            sc.checklist_data.items
+            if getattr(sc, "checklist_data", None)
+            else (sc.stepper_data.steps if getattr(sc, "stepper_data", None) else [])
+        )
+        if sub_items:
+            n_sub = len(sub_items)
+            prev_f = 0
+            for idx_sub, item in enumerate(sub_items):
+                kw = _norm_tok(getattr(item, "trigger_keyword", "") or "")
+                found_f = None
+                if kw:
+                    for lw in local_words:
+                        tok = _norm_tok(lw["text"])
+                        if kw == tok or kw in tok:
+                            cand = max(2, min(df - 14, int(round(lw["startSec"] * FPS)) - 2))
+                            if cand >= prev_f:
+                                found_f = cand
+                                break
+                if found_f is None:
+                    # Smooth progressive spacing across the first 68% of the scene
+                    found_f = 4 if idx_sub == 0 else min(df - 14, max(prev_f + 10, int(round((idx_sub / max(1, n_sub)) * df * 0.68))))
+                item_triggers.append(found_f)
+                prev_f = found_f
+
         scenes_meta.append(
             {
                 "id": sc.id,
@@ -313,6 +340,7 @@ def align_words_to_scenes(
                 "durationFrames": df,
                 "clipDurationSec": round(df / FPS, 3),
                 "calloutTriggerFrame": callout_frame,
+                "itemTriggerFrames": item_triggers,
             }
         )
 
@@ -424,6 +452,9 @@ def build_sfx_track(scenes_meta: list[dict], total_frames: int, intensity: str, 
                 _add_stereo(buf, _pop(540.0, 1180.0, 0.28 * scale), (sf_start + 4) / FPS, 0.0)
         if sm.get("calloutTriggerFrame") is not None:
             _add_stereo(buf, _pop(620.0, 1340.0, 0.30 * scale), (sf_start + sm["calloutTriggerFrame"]) / FPS, 0.14)
+        for sub_idx, tf in enumerate(sm.get("itemTriggerFrames") or []):
+            if sub_idx > 0:
+                _add_stereo(buf, _pop(580.0 + sub_idx * 90.0, 1220.0 + sub_idx * 100.0, 0.22 * scale), (sf_start + tf) / FPS, 0.0)
 
     peak = float(np.max(np.abs(buf)))
     if peak > 1e-8:
@@ -438,26 +469,41 @@ def build_audio_and_timings(
     job_dir: Path,
     workers: int = 3,
     force: bool = False,
+    cached_audio_sig: str | None = None,
 ) -> dict:
     """Single-call TTS + Single-call Transcribe + exact scene-boundary alignment + procedural SFX."""
-    api_key = get_api_key()
     voice = storyboard.audio.voice_name
     tempo = storyboard.audio.voice_tempo
     style = storyboard.audio.voice_style
 
-    full_script = "\n".join(sc.narration.strip() for sc in storyboard.scenes)
-    wav_cached, sig, dur_sec, tts_hit, tts_usage = tts_full_script(
-        api_key=api_key,
-        full_text=full_script,
-        style=style,
-        voice=voice,
-        tempo=tempo,
-        force=force,
-    )
-    print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[NEW]  '} full_reel ({dur_sec:.2f}s, 1 API call)", flush=True)
+    if cached_audio_sig and (AUDIO_CACHE_DIR / f"{cached_audio_sig}.wav").exists() and (AUDIO_CACHE_DIR / f"{cached_audio_sig}_words.json").exists():
+        sig = cached_audio_sig
+        wav_cached = AUDIO_CACHE_DIR / f"{sig}.wav"
+        dur_sec = probe_duration(wav_cached)
+        tts_hit = True
+        tts_usage_p = AUDIO_CACHE_DIR / f"{sig}_tts_usage.json"
+        tts_usage = json.loads(tts_usage_p.read_text(encoding="utf-8")) if tts_usage_p.exists() else {}
+        tx_words = json.loads((AUDIO_CACHE_DIR / f"{sig}_words.json").read_text(encoding="utf-8"))
+        tx_hit = True
+        tx_usage_p = AUDIO_CACHE_DIR / f"{sig}_tx_usage.json"
+        tx_usage = json.loads(tx_usage_p.read_text(encoding="utf-8")) if tx_usage_p.exists() else {}
+        print(f"  [audio] TTS [CACHE:{sig}] full_reel ({dur_sec:.2f}s, 0 API calls)", flush=True)
+        print(f"  [audio] TX  [CACHE:{sig}] full_reel ({len(tx_words)} words, 0 API calls)", flush=True)
+    else:
+        api_key = get_api_key()
+        full_script = "\n".join(sc.narration.strip() for sc in storyboard.scenes)
+        wav_cached, sig, dur_sec, tts_hit, tts_usage = tts_full_script(
+            api_key=api_key,
+            full_text=full_script,
+            style=style,
+            voice=voice,
+            tempo=tempo,
+            force=force,
+        )
+        print(f"  [audio] TTS {'[CACHE]' if tts_hit else '[NEW]  '} full_reel ({dur_sec:.2f}s, 1 API call)", flush=True)
 
-    tx_words, tx_hit, tx_usage = transcribe_full_audio(api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force)
-    print(f"  [audio] TX  {'[CACHE]' if tx_hit else '[NEW]  '} full_reel ({len(tx_words)} words, 1 API call)", flush=True)
+        tx_words, tx_hit, tx_usage = transcribe_full_audio(api_key=api_key, wav_path=wav_cached, wav_sig=sig, force=force)
+        print(f"  [audio] TX  {'[CACHE]' if tx_hit else '[NEW]  '} full_reel ({len(tx_words)} words, 1 API call)", flush=True)
 
     scenes_meta, words_by_scene, total_frames = align_words_to_scenes(storyboard.scenes, tx_words, dur_sec)
     chunks = build_caption_chunks(

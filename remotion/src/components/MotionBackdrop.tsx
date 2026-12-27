@@ -1,19 +1,49 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { getSkinTokens } from "../skins";
-import { PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, PaletteSpec, SkinType } from "../types";
 
 interface Props {
   skin: SkinType;
   palette: PaletteSpec;
+  canvasMode?: CanvasModeType;
 }
 
-export const MotionBackdrop: React.FC<Props> = ({ skin, palette }) => {
+export const MotionBackdrop: React.FC<Props> = ({ skin, palette, canvasMode }) => {
   const frame = useCurrentFrame();
   const tokens = getSkinTokens(skin, palette);
+  const isPaper = canvasMode === "framed_paper" || (skin === "editorial" && tokens.bgIsLight);
   const driftX = Math.sin(frame * 0.025) * 32;
   const driftY = Math.cos(frame * 0.02) * 24;
   const rotDeg = (frame * 0.25) % 360;
+
+  if (isPaper) {
+    return (
+      <AbsoluteFill
+        style={{
+          background: palette.bg_primary || "#F7F4EF",
+          overflow: "hidden",
+        }}
+      >
+        {/* Clean editorial graph-paper grid */}
+        <svg width="1080" height="1920" style={{ position: "absolute", inset: 0, opacity: 0.065 }}>
+          <defs>
+            <pattern id="rfPaperGrid" width="56" height="56" patternUnits="userSpaceOnUse">
+              <path d="M 56 0 L 0 0 0 56" fill="none" stroke="#1A1A1A" strokeWidth="1.2" />
+            </pattern>
+          </defs>
+          <rect width="1080" height="1920" fill="url(#rfPaperGrid)" />
+        </svg>
+        {/* Subtle warm paper vignette */}
+        <AbsoluteFill
+          style={{
+            background:
+              "radial-gradient(circle at 50% 42%, transparent 55%, rgba(26,22,16,0.045) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+    );
+  }
 
   return (
     <AbsoluteFill
@@ -46,7 +76,6 @@ export const MotionBackdrop: React.FC<Props> = ({ skin, palette }) => {
         }}
       />
 
-      {/* Lightweight SVG pattern — fast in headless Chromium (no heavy CSS filters) */}
       {tokens.backdropPattern === "sunburst" && (
         <svg
           width={1800}
@@ -82,7 +111,7 @@ export const MotionBackdrop: React.FC<Props> = ({ skin, palette }) => {
         <svg width="1080" height="1920" style={{ position: "absolute", inset: 0, opacity: 0.08 }}>
           <defs>
             <pattern id="rfGrid" width="72" height="72" patternUnits="userSpaceOnUse">
-              <path d="M 72 0 L 0 0 0 72" fill="none" stroke="#FFFFFF" strokeWidth="1.5" />
+              <path d="M 72 0 L 0 0 0 72" fill="none" stroke={tokens.bgIsLight ? "#1A1A1A" : "#FFFFFF"} strokeWidth="1.5" />
             </pattern>
           </defs>
           <rect width="1080" height="1920" fill="url(#rfGrid)" />
@@ -93,7 +122,7 @@ export const MotionBackdrop: React.FC<Props> = ({ skin, palette }) => {
         <svg width="1080" height="1920" style={{ position: "absolute", inset: 0, opacity: 0.12 }}>
           <defs>
             <pattern id="rfDots" width="48" height="48" patternUnits="userSpaceOnUse">
-              <circle cx="24" cy="24" r="2.2" fill="#FFFFFF" />
+              <circle cx="24" cy="24" r="2.2" fill={tokens.bgIsLight ? "#1A1A1A" : "#FFFFFF"} />
             </pattern>
           </defs>
           <rect width="1080" height="1920" fill="url(#rfDots)" />

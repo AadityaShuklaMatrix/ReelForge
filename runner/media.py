@@ -29,6 +29,13 @@ from PIL import Image
 
 from runner.gemini_client import DEFAULT_IMAGE_MODEL, generate_ai_image, load_env_value, summarize_usage
 from runner.models import SceneSpec, StoryboardJSON
+from runner.proof import (
+    capture_web_screenshot,
+    fetch_brand_logo,
+    fetch_hacker_news_proof,
+    fetch_social_avatar,
+    fetch_youtube_proof,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = REPO_ROOT / "work" / "cache"
@@ -365,6 +372,22 @@ def _stage_media_asset(
     }
 
 
+BUILTIN_BRAND_ICONS = {
+    "x", "twitter", "youtube", "hackernews", "hn", "stripe", "cursor", "github",
+    "reddit", "openai", "anthropic", "google", "apple", "vercel", "producthunt",
+    "instagram", "tiktok", "linkedin", "notion", "figma", "shopify", "discord", "telegram",
+}
+
+
+def _stage_file_copy(src: Path, stage_dir: Path, name_stem: str, rel_prefix: str) -> str | None:
+    if not src or not src.exists():
+        return None
+    ext = src.suffix.lower() if src.suffix.lower() in (".png", ".jpg", ".jpeg", ".svg", ".webp") else ".jpg"
+    dst = stage_dir / f"{name_stem}{ext}"
+    shutil.copy2(src, dst)
+    return f"{rel_prefix}/{dst.name}"
+
+
 def prepare_scene_media(
     scene: SceneSpec,
     job_id: str,
@@ -375,24 +398,85 @@ def prepare_scene_media(
     used_urls: set[str],
     lock: threading.Lock,
     stage_dir: Path,
+    canvas_mode: str = "full_bleed",
 ) -> tuple[str, dict, list[dict]]:
-    framed = scene.type == "framed_showcase"
+    framed = scene.type == "framed_showcase" and canvas_mode != "framed_paper"
     rel_prefix = f"media/{job_id}"
     usage_records: list[dict] = []
+    proof_data: dict = {}
+
+    # Optional dynamic brand/domain logo fetch (only if not covered by inline SVG pack)
+    if scene.brand_icon:
+        norm_brand = scene.brand_icon.lower().strip().replace(" ", "")
+        if norm_brand not in BUILTIN_BRAND_ICONS:
+            logo_p = fetch_brand_logo(scene.brand_icon)
+            if logo_p:
+                proof_data["brandLogoSrc"] = _stage_file_copy(logo_p, stage_dir, f"{scene.id}_logo", rel_prefix)
+
+    # Smart Proof 1: Social Post (real founder avatar + optional real embedded website screenshot)
+    if scene.type == "social_post" and scene.social_data:
+        sd = scene.social_data
+        av_p = fetch_social_avatar(sd.handle, fallback_domain=sd.attach_url or "")
+        if av_p:
+            proof_data["avatarSrc"] = _stage_file_copy(av_p, stage_dir, f"{scene.id}_avatar", rel_prefix)
+        if sd.attach_url:
+            shot_p = capture_web_screenshot(sd.attach_url, width=1280, height=760)
+            if shot_p:
+                proof_data["attachSrc"] = _stage_file_copy(shot_p, stage_dir, f"{scene.id}_attach", rel_prefix)
+        return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
+
+    # Smart Proof 2: Real Hacker News Algolia proof
+    if scene.type == "hacker_news" or scene.media_source == "hn_proof":
+        hn = fetch_hacker_news_proof(scene.media_query or scene.headline.replace("*", ""))
+        if hn:
+            proof_data["hn"] = hn
+        return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
+
+    # Smart Proof 3: Real YouTube coverage thumbnails via yt-dlp
+    if scene.type == "youtube_proof" or scene.media_source == "youtube_proof":
+        yt = fetch_youtube_proof(scene.media_query or scene.headline.replace("*", ""), max_items=3)
+        if yt and yt.get("items"):
+            staged_items = []
+            for idx, it in enumerate(yt["items"]):
+                tp = Path(it["thumb_path"]) if it.get("thumb_path") else None
+                staged_rel = _stage_file_copy(tp, stage_dir, f"{scene.id}_yt_{idx}", rel_prefix) if tp else None
+                staged_items.append({
+                    "title": it["title"],
+                    "channel": it["channel"],
+                    "views": it.get("views", 0),
+                    "thumbSrc": staged_rel,
+                })
+            proof_data["youtube"] = staged_items
+        return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
+
+    # Smart Proof 4: Live headless Chromium website screenshot
+    if scene.media_source == "web_screenshot" and scene.media_query:
+        shot_p = capture_web_screenshot(scene.media_query, width=1280, height=840)
+        if shot_p:
+            info = _stage_media_asset("image", shot_p, scene, stage_dir, rel_prefix, target_sec, framed)
+            if proof_data:
+                info["proofData"] = proof_data
+            return scene.id, info, usage_records
+        print(f"  [media] Web screenshot fallback for '{scene.media_query}' -> motion_graphic.", flush=True)
+        return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
 
     # 1. User-uploaded raw video clip (already sliced to non-overlapping timestamp if reused!)
     if scene.media_source == "user_clip" and user_clip_assignment is not None:
         src, start_sec = user_clip_assignment
         if src.exists():
             info = _stage_media_asset("video", src, scene, stage_dir, rel_prefix, target_sec, framed, start_sec=start_sec)
+            if proof_data:
+                info["proofData"] = proof_data
             return scene.id, info, usage_records
 
     # 2. Free Multi-Source Stock (Pixabay / Coverr / keyless Openverse / keyless Wikimedia)
     if scene.media_source == "stock_video":
-        found = fetch_free_stock(scene.media_query or scene.headline, pixabay_key, coverr_key, used_urls, lock)
+        found = fetch_free_stock(scene.media_query or scene.headline.replace("*", ""), pixabay_key, coverr_key, used_urls, lock)
         if found:
             kind, raw = found
             info = _stage_media_asset(kind, raw, scene, stage_dir, rel_prefix, target_sec, framed)
+            if proof_data:
+                info["proofData"] = proof_data
             return scene.id, info, usage_records
 
     # 3. Capped AI hero image (cached by prompt hash; falls back to free stock then motion_graphic)
@@ -417,16 +501,20 @@ def prepare_scene_media(
                 ok = False
         if ok:
             info = _stage_media_asset("image", img_cache, scene, stage_dir, rel_prefix, target_sec, framed)
+            if proof_data:
+                info["proofData"] = proof_data
             return scene.id, info, usage_records
 
-        found = fetch_free_stock(scene.headline, pixabay_key, coverr_key, used_urls, lock)
+        found = fetch_free_stock(scene.headline.replace("*", ""), pixabay_key, coverr_key, used_urls, lock)
         if found:
             kind, raw = found
             info = _stage_media_asset(kind, raw, scene, stage_dir, rel_prefix, target_sec, framed)
+            if proof_data:
+                info["proofData"] = proof_data
             return scene.id, info, usage_records
 
     # 4. Pure motion graphic (0 external media)
-    return scene.id, {"kind": "none", "src": None, "blurSrc": None}, usage_records
+    return scene.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": proof_data}, usage_records
 
 
 def plan_user_clip_slices(
@@ -505,6 +593,7 @@ def prepare_all_media(
                 used_urls,
                 lock,
                 stage_dir,
+                storyboard.canvas_mode,
             )
             for sc in storyboard.scenes
         ]
@@ -512,6 +601,14 @@ def prepare_all_media(
             sid, info, u_recs = fut.result()
             manifest[sid] = info
             all_usage.extend(u_recs)
-            print(f"  [media] Ready {sid}: {info['kind']} ({info['src'] or 'motion_graphic'})", flush=True)
+            proof_tag = ""
+            pd = info.get("proofData") or {}
+            if pd.get("hn"):
+                proof_tag = f" + HN({len(pd['hn'].get('items', []))} rows)"
+            elif pd.get("youtube"):
+                proof_tag = f" + YT({len(pd['youtube'])} thumbs)"
+            elif pd.get("attachSrc") or pd.get("avatarSrc"):
+                proof_tag = " + SocialProof"
+            print(f"  [media] Ready {sid}: {info['kind']} ({info['src'] or 'motion_graphic'}){proof_tag}", flush=True)
 
     return manifest, all_usage

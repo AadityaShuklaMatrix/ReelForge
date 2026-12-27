@@ -1,32 +1,150 @@
 import React from "react";
 import { AbsoluteFill, Img, interpolate, OffthreadVideo, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { BrandIcon } from "../components/BrandIcons";
 import { CalloutBadge } from "../components/CalloutBadge";
 import { MotionBackdrop } from "../components/MotionBackdrop";
+import { EditorialFootnote, RichHeadline } from "../components/RichHeadline";
 import { contrastTextOn, getSkinTokens } from "../skins";
-import { CompiledScene, PaletteSpec, SkinType } from "../types";
+import { CanvasModeType, CompiledScene, PaletteSpec, SkinType } from "../types";
 
 interface Props {
   scene: CompiledScene;
   skin: SkinType;
   palette: PaletteSpec;
+  canvasMode?: CanvasModeType;
 }
 
-export const MediaScene: React.FC<Props> = ({ scene, skin, palette }) => {
+export const MediaScene: React.FC<Props> = ({ scene, skin, palette, canvasMode }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tokens = getSkinTokens(skin, palette);
+  const isPaper = canvasMode === "framed_paper";
 
   const hasMedia = scene.media.kind !== "none" && scene.media.src;
-  const zoom = interpolate(frame, [0, scene.durationFrames], [1.0, 1.1], { extrapolateRight: "clamp" });
-  const panX = interpolate(frame, [0, scene.durationFrames], [-14, 14], { extrapolateRight: "clamp" });
+  const zoom = interpolate(frame, [0, scene.durationFrames], [1.0, 1.08], { extrapolateRight: "clamp" });
+  const panX = interpolate(frame, [0, scene.durationFrames], [-12, 12], { extrapolateRight: "clamp" });
   const cardIn = spring({ frame, fps, config: { damping: 14, stiffness: 210, mass: 0.6 } });
 
   const pillBg = palette.accent_color || "#FFD60A";
   const pillFg = contrastTextOn(pillBg);
 
+  // Unified Editorial Framed-Paper Mode: NEVER break the grid-paper canvas with dark full-bleed B-roll!
+  if (isPaper) {
+    return (
+      <AbsoluteFill>
+        <MotionBackdrop skin={skin} palette={palette} canvasMode={canvasMode} />
+        <AbsoluteFill
+          style={{
+            padding: "215px 96px 435px 72px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 24,
+          }}
+        >
+          <div style={{ width: "100%", opacity: cardIn, transform: `translateY(${(1 - cardIn) * 18}px)` }}>
+            <RichHeadline text={scene.headline} accentColor={pillBg} tokens={tokens} fontSize={52} />
+          </div>
+
+          {hasMedia && scene.media.src ? (
+            <div
+              style={{
+                width: "100%",
+                height: 540,
+                borderRadius: 22,
+                border: `2px solid ${tokens.borderColor}`,
+                boxShadow: tokens.cardShadow,
+                overflow: "hidden",
+                background: "#111827",
+                transform: `scale(${0.94 + 0.06 * cardIn})`,
+                opacity: cardIn,
+              }}
+            >
+              {scene.media.kind === "video" ? (
+                <OffthreadVideo
+                  src={staticFile(scene.media.src)}
+                  muted
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+              ) : (
+                <Img
+                  src={staticFile(scene.media.src)}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    objectPosition: "top",
+                    transform: `scale(${zoom})`,
+                  }}
+                />
+              )}
+            </div>
+          ) : (
+            <div
+              style={{
+                width: "100%",
+                background: tokens.cardBg,
+                borderRadius: 22,
+                border: `2px solid ${tokens.borderColor}`,
+                boxShadow: tokens.cardShadow,
+                padding: "48px 38px",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                textAlign: "center",
+                gap: 20,
+                transform: `scale(${0.92 + 0.08 * cardIn})`,
+                opacity: cardIn,
+              }}
+            >
+              <BrandIcon brand={scene.brand_icon} logoSrc={scene.media.proofData?.brandLogoSrc} size={68} />
+              <div style={{ fontFamily: tokens.displayFont, fontSize: 42, fontWeight: 700, lineHeight: 1.24, color: tokens.inkColor }}>
+                {scene.subtext || scene.narration.slice(0, 95)}
+              </div>
+            </div>
+          )}
+
+          {scene.proof_banner && (
+            <div
+              style={{
+                width: "100%",
+                background: pillBg,
+                color: pillFg,
+                borderRadius: 18,
+                border: `2px solid ${tokens.borderColor}`,
+                boxShadow: tokens.cardShadow,
+                padding: "22px 28px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 16,
+                fontFamily: tokens.displayFont,
+                fontSize: 34,
+                fontWeight: 700,
+                opacity: cardIn,
+              }}
+            >
+              <BrandIcon brand={scene.brand_icon} logoSrc={scene.media.proofData?.brandLogoSrc} size={38} />
+              <span>{scene.proof_banner}</span>
+            </div>
+          )}
+
+          <EditorialFootnote text={scene.footnote} tokens={tokens} />
+        </AbsoluteFill>
+
+        <CalloutBadge
+          callout={scene.callout}
+          triggerFrame={scene.calloutTriggerFrame}
+          skin={skin}
+          palette={palette}
+        />
+      </AbsoluteFill>
+    );
+  }
+
   return (
     <AbsoluteFill>
-      <MotionBackdrop skin={skin} palette={palette} />
+      <MotionBackdrop skin={skin} palette={palette} canvasMode={canvasMode} />
 
       {hasMedia && scene.media.kind === "video" && scene.media.src && (
         <AbsoluteFill>
@@ -59,8 +177,6 @@ export const MediaScene: React.FC<Props> = ({ scene, skin, palette }) => {
         </AbsoluteFill>
       )}
 
-      {/* If full-bleed media exists, keep a sleek top headline card so the visual breathes;
-          if pure motion_graphic, render a bold editorial focal card in the upper-middle safe zone */}
       {hasMedia ? (
         <div
           style={{
@@ -96,18 +212,13 @@ export const MediaScene: React.FC<Props> = ({ scene, skin, palette }) => {
           <div
             style={{
               background: "rgba(10, 14, 26, 0.76)",
-              border: `2px solid rgba(255,255,255,0.16)`,
+              border: "2px solid rgba(255,255,255,0.16)",
               borderRadius: 20,
               padding: "16px 24px",
-              fontFamily: tokens.displayFont,
-              fontSize: 42,
-              fontWeight: 900,
-              lineHeight: 1.12,
-              color: "#FFFFFF",
               boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
             }}
           >
-            {scene.headline}
+            <RichHeadline text={scene.headline} accentColor={pillBg} tokens={tokens} color="#FFFFFF" fontSize={42} align="left" />
           </div>
         </div>
       ) : (
@@ -152,22 +263,11 @@ export const MediaScene: React.FC<Props> = ({ scene, skin, palette }) => {
                 {scene.subtext}
               </div>
             )}
-            <div
-              style={{
-                fontFamily: tokens.displayFont,
-                fontSize: 64,
-                fontWeight: 900,
-                lineHeight: 1.1,
-                color: tokens.isLight ? "#111827" : "#FFFFFF",
-              }}
-            >
-              {scene.headline}
-            </div>
+            <RichHeadline text={scene.headline} accentColor={pillBg} tokens={tokens} fontSize={60} align="left" />
           </div>
         </AbsoluteFill>
       )}
 
-      {/* Center-stage Word-Locked Callout / Keycap Pop */}
       <CalloutBadge
         callout={scene.callout}
         triggerFrame={scene.calloutTriggerFrame}

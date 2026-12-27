@@ -73,13 +73,13 @@ export const CtaOutroScene: React.FC<Props> = ({ scene, skin, palette }) => {
           <div
             style={{
               fontFamily: tokens.displayFont,
-              fontSize: 64,
-              fontWeight: 900,
+              fontSize: 60,
+              fontWeight: 800,
               lineHeight: 1.08,
-              color: tokens.isLight ? "#111827" : "#FFFFFF",
+              color: tokens.inkColor,
             }}
           >
-            {scene.headline}
+            {scene.headline.replace(/\*/g, "")}
           </div>
 
           <div style={{ display: "flex", gap: 18, marginTop: 8 }}>
@@ -89,26 +89,26 @@ export const CtaOutroScene: React.FC<Props> = ({ scene, skin, palette }) => {
                 background: accent,
                 color: accentInk,
                 fontFamily: tokens.displayFont,
-                fontSize: 32,
-                fontWeight: 900,
+                fontSize: 30,
+                fontWeight: 800,
                 padding: "16px 32px",
                 borderRadius: 18,
-                border: tokens.isLight ? "4px solid #111827" : "none",
-                boxShadow: tokens.isLight ? "6px 6px 0 #111827" : "0 12px 26px rgba(0,0,0,0.4)",
+                border: tokens.isLight ? `2px solid ${tokens.borderColor}` : "none",
+                boxShadow: tokens.cardShadow,
               }}
             >
               FOLLOW
             </div>
             <div
               style={{
-                background: tokens.isLight ? "#111827" : "rgba(255,255,255,0.14)",
+                background: tokens.isLight ? "#1A1A1A" : "rgba(255,255,255,0.14)",
                 color: "#FFFFFF",
                 fontFamily: tokens.displayFont,
-                fontSize: 32,
-                fontWeight: 900,
+                fontSize: 30,
+                fontWeight: 800,
                 padding: "16px 32px",
                 borderRadius: 18,
-                border: `2px solid rgba(255,255,255,0.22)`,
+                border: "2px solid rgba(255,255,255,0.22)",
               }}
             >
               SAVE & SHARE

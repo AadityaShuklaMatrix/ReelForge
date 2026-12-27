@@ -3,6 +3,15 @@ import { AbsoluteFill, Sequence, staticFile } from "remotion";
 import { CaptionsOverlay } from "./components/CaptionsOverlay";
 import { TransitionOverlay } from "./components/TransitionOverlay";
 import { CtaOutroScene } from "./scenes/CtaOutroScene";
+import {
+  ChecklistScene,
+  ContrastPivotScene,
+  HackerNewsScene,
+  SearchCtaScene,
+  SocialPostScene,
+  StepperScene,
+  YouTubeProofScene,
+} from "./scenes/EditorialCards";
 import { FramedShowcaseScene } from "./scenes/FramedShowcaseScene";
 import { HookScene } from "./scenes/HookScene";
 import { MediaScene } from "./scenes/MediaScene";
@@ -29,22 +38,78 @@ const FontStyles: React.FC = () => (
       font-weight: 400 900;
       font-style: normal;
     }
+    @font-face {
+      font-family: 'RF_Inter';
+      src: url('${staticFile("fonts/Inter-400.woff2")}') format('woff2');
+      font-weight: 400 500;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'RF_Inter';
+      src: url('${staticFile("fonts/Inter-700.woff2")}') format('woff2');
+      font-weight: 600 900;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'RF_Serif';
+      src: url('${staticFile("fonts/EBGaramond-400.woff2")}') format('woff2');
+      font-weight: 400 500;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'RF_Serif';
+      src: url('${staticFile("fonts/EBGaramond-700.woff2")}') format('woff2');
+      font-weight: 600 900;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'RF_Mono';
+      src: url('${staticFile("fonts/JetBrainsMono-400.woff2")}') format('woff2');
+      font-weight: 400 500;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'RF_Mono';
+      src: url('${staticFile("fonts/JetBrainsMono-700.woff2")}') format('woff2');
+      font-weight: 600 900;
+      font-style: normal;
+    }
   `}</style>
 );
 
 const renderScene = (scene: CompiledScene, props: ReelRenderProps) => {
+  const common = {
+    scene,
+    skin: props.skin,
+    palette: props.palette,
+    canvasMode: props.canvasMode,
+  };
   switch (scene.type) {
     case "hook":
-      return <HookScene scene={scene} skin={props.skin} palette={props.palette} />;
+      return <HookScene {...common} />;
     case "framed_showcase":
-      return <FramedShowcaseScene scene={scene} skin={props.skin} palette={props.palette} />;
+      return <FramedShowcaseScene {...common} />;
     case "stat_split":
-      return <StatSplitScene scene={scene} skin={props.skin} palette={props.palette} />;
+      return <StatSplitScene {...common} />;
+    case "checklist":
+      return <ChecklistScene {...common} />;
+    case "social_post":
+      return <SocialPostScene {...common} />;
+    case "hacker_news":
+      return <HackerNewsScene {...common} />;
+    case "youtube_proof":
+      return <YouTubeProofScene {...common} />;
+    case "stepper":
+      return <StepperScene {...common} />;
+    case "contrast_pivot":
+      return <ContrastPivotScene {...common} />;
+    case "search_cta":
+      return <SearchCtaScene {...common} />;
     case "cta":
       return <CtaOutroScene scene={scene} skin={props.skin} palette={props.palette} />;
     case "media":
     default:
-      return <MediaScene scene={scene} skin={props.skin} palette={props.palette} />;
+      return <MediaScene {...common} />;
   }
 };
 

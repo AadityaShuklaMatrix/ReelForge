@@ -1,0 +1,115 @@
+{
+  "id": "editorial_founder_case_study",
+  "name": "Editorial Founder Case Study",
+  "category": "storytelling",
+  "skin": "editorial",
+  "summary": "Clean, grid-paper case study breaking down how a simple site scaled to $35k/mo with rich website cards, social proof, and minimalist dark pill captions.",
+  "hook_strategy": {
+    "pattern": "curiosity_gap",
+    "duration_sec": 3.0,
+    "opening_visual": "Crisp warm grid-paper canvas showing a product card with animated revenue badge 'Built in 3 hours'.",
+    "spoken_formula": "Someone built a website in three hours and scaled it to thirty-five thousand dollars a month."
+  },
+  "pacing": {
+    "target_duration_sec": 45,
+    "avg_cut_interval_sec": 2.2,
+    "words_per_minute": 175,
+    "beat_outline": [
+      {
+        "role": "hook",
+        "target_sec": 3.5,
+        "preferred_scene_type": "hook",
+        "visual_note": "Show website UI card with highlighted time metric"
+      },
+      {
+        "role": "setup",
+        "target_sec": 3.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Stripe-style revenue chart scaling from $0 to $35k"
+      },
+      {
+        "role": "point",
+        "target_sec": 3.0,
+        "preferred_scene_type": "checklist",
+        "visual_note": "Checklist cards: An app (No), Clever (No), Just a list (Yes)"
+      },
+      {
+        "role": "twist",
+        "target_sec": 2.5,
+        "preferred_scene_type": "contrast_pivot",
+        "visual_note": "Jet-black pattern-interrupt card: 'So why did 2 million people show up?'"
+      },
+      {
+        "role": "proof",
+        "target_sec": 3.5,
+        "preferred_scene_type": "social_post",
+        "visual_note": "Creator Twitter/X profile card and story origin"
+      },
+      {
+        "role": "proof",
+        "target_sec": 5.0,
+        "preferred_scene_type": "social_post",
+        "visual_note": "Viral X post card showing 1.1M views in 48 hours"
+      },
+      {
+        "role": "proof",
+        "target_sec": 3.5,
+        "preferred_scene_type": "hacker_news",
+        "visual_note": "Hacker News front page rank card with orange Y logo"
+      },
+      {
+        "role": "proof",
+        "target_sec": 3.5,
+        "preferred_scene_type": "youtube_proof",
+        "visual_note": "YouTube video feature card with live visitor surge counter"
+      },
+      {
+        "role": "point",
+        "target_sec": 5.0,
+        "preferred_scene_type": "checklist",
+        "visual_note": "Monetization breakdown: paid sponsors, job board, tools featured"
+      },
+      {
+        "role": "point",
+        "target_sec": 4.0,
+        "preferred_scene_type": "stat_split",
+        "visual_note": "Running cost '$500' and time commitment '3 hours'"
+      },
+      {
+        "role": "cta",
+        "target_sec": 4.5,
+        "preferred_scene_type": "stepper",
+        "visual_note": "Free guide 37 ways to get customers checklist card"
+      },
+      {
+        "role": "cta",
+        "target_sec": 3.0,
+        "preferred_scene_type": "search_cta",
+        "visual_note": "Live-typing rounded URL search bar"
+      }
+    ]
+  },
+  "visual_style": {
+    "bg_primary": "#F7F3EE",
+    "bg_secondary": "#EFECE6",
+    "accent_color": "#FFD60A",
+    "text_color": "#1A1A1A",
+    "transition_style": "hard_cut",
+    "default_media_mode": "web_screenshot",
+    "canvas_mode": "framed_paper"
+  },
+  "caption_style": {
+    "style": "minimal_dark_pill",
+    "position": "lower_third",
+    "highlight_color": "#FFB888",
+    "max_words_per_chunk": 3
+  },
+  "audio_profile": {
+    "voice_name": "Puck",
+    "voice_style": "Energetic, clear, conversational creator delivery with crisp pauses.",
+    "voice_tempo": 1.12,
+    "music_mood": "chill",
+    "sfx_intensity": "punchy"
+  },
+  "user_focus_notes": "Imitate this exact grid-paper editorial style, minimal dark pill captions, progressive cards, real website screenshots, X/HackerNews/YouTube proof cards, jet-black pivot questions, Stripe chart, and typing search bar CTA"
+}

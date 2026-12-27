@@ -178,10 +178,34 @@ def test_template_roundtrip() -> None:
     assert loaded.id == "sample_tpl"
 
 
+def test_editorial_proof_scene_defaults() -> None:
+    sb = make_sample_storyboard()
+    sb.canvas_mode = "framed_paper"
+    sb.scenes.extend([
+        SceneSpec(id="chk", type="checklist", role="point", narration="Not an app. Not clever.", headline="It isn't *clever*"),
+        SceneSpec(id="xpost", type="social_post", role="proof", narration="He posted on X.", headline="Posted on *X*"),
+        SceneSpec(id="hn", type="hacker_news", role="proof", narration="Then Hacker News.", headline="Then *Hacker News*"),
+        SceneSpec(id="yt", type="youtube_proof", role="proof", narration="Then YouTubers covered it.", headline="Then *YouTubers*"),
+        SceneSpec(id="step", type="stepper", role="point", narration="Find, copy, paste.", headline="How it *works*"),
+        SceneSpec(id="piv", type="contrast_pivot", role="twist", narration="So how does it make money?", headline="How does it *make money*?"),
+        SceneSpec(id="scta", type="search_cta", role="cta", narration="Go to cursor.directory.", headline="Go *here*"),
+    ])
+    out = enforce_budget_and_consistency(sb, max_ai_images=0, user_clips=[], has_stock=True)
+    by_id = {s.id: s for s in out.scenes}
+    assert by_id["chk"].checklist_data is not None
+    assert by_id["xpost"].social_data is not None
+    assert by_id["hn"].media_source == "hn_proof"
+    assert by_id["yt"].media_source == "youtube_proof"
+    assert by_id["step"].stepper_data is not None
+    assert by_id["piv"].media_source == "motion_graphic"
+    assert by_id["scta"].search_cta_data is not None
+
+
 if __name__ == "__main__":
     test_ai_image_cap_enforced()
     test_user_clip_assignment_no_blind_repeat()
     test_usage_summary_cost()
     test_caption_chunks_no_overlaps_or_bleed()
     test_template_roundtrip()
-    print("ALL 5 CORE TESTS PASSED!")
+    test_editorial_proof_scene_defaults()
+    print("ALL 6 CORE TESTS PASSED!")

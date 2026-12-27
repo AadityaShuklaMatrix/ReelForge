@@ -37,8 +37,63 @@ export const CaptionsOverlay: React.FC<Props> = ({
   const hlBg = captionStyle.highlight_color || palette.highlight_color || "#FFD60A";
   const hlInk = contrastTextOn(hlBg);
 
+  // Sleek editorial minimal_dark_pill style (compact solid #1A1A1A pill with crisp white sans)
+  if (captionStyle.style === "minimal_dark_pill") {
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", zIndex: 50 }}>
+        <div
+          style={{
+            position: "absolute",
+            left: 64,
+            right: 112,
+            bottom: 300,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            transform: `scale(${0.96 + 0.04 * entryScale})`,
+          }}
+        >
+          <div
+            style={{
+              display: "inline-flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 10,
+              padding: "11px 24px",
+              borderRadius: 12,
+              background: "#1A1A1A",
+              boxShadow: "0 10px 26px rgba(0,0,0,0.22)",
+              maxWidth: "92%",
+            }}
+          >
+            {activeChunk.words.map((w, idx) => {
+              const isSpeaking = frame >= w.startFrame && frame <= w.endFrame;
+              const norm = w.text.toLowerCase().replace(/[^a-z0-9]/g, "");
+              const isEmphasis = emphasisSet.has(norm);
+              return (
+                <span
+                  key={`${w.text}-${idx}`}
+                  style={{
+                    fontFamily: "'RF_Inter', sans-serif",
+                    fontSize: 36,
+                    fontWeight: isSpeaking || isEmphasis ? 700 : 600,
+                    lineHeight: 1.15,
+                    color: isSpeaking ? hlBg : "#FFFFFF",
+                    display: "inline-block",
+                  }}
+                >
+                  {w.text}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      </AbsoluteFill>
+    );
+  }
+
   // Strictly respect 9:16 Reels/Shorts safe zones (bottom >= 290px, right >= 110px)
-  // and stay below centered card primitives (~top 210px..1360px) so captions NEVER overlap cards
   const positionStyle: React.CSSProperties =
     captionStyle.position === "center"
       ? { bottom: 370, transform: `scale(${0.92 + 0.08 * entryScale})` }

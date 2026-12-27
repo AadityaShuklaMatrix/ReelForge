@@ -16,8 +16,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 from PIL import Image, ImageStat
@@ -25,6 +27,17 @@ from PIL import Image, ImageStat
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = REPO_ROOT / "work" / "cache"
 USER_AGENT = "ReelForge/1.0 (https://github.com/reelforge; open-source-video-tool)"
+_CAPTURE_LOCK = threading.Lock()
+_URL_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_url_lock(key: str) -> threading.Lock:
+    with _CAPTURE_LOCK:
+        lk = _URL_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _URL_LOCKS[key] = lk
+        return lk
 
 
 def _sha16(s: str) -> str:
@@ -91,14 +104,14 @@ def find_chromium_executable() -> Path | None:
 def _is_non_blank_image(img_path: Path) -> bool:
     """Verify screenshot is a valid, non-blank image (not an empty white/black error screen)."""
     try:
-        img = Image.open(img_path).convert("RGB")
-        w, h = img.size
-        if w < 400 or h < 300:
-            return False
-        stat = ImageStat.Stat(img)
-        # If every RGB channel has near-zero standard deviation, page failed to render
-        avg_std = sum(stat.stddev) / 3.0
-        return avg_std > 4.0
+        with Image.open(img_path) as raw:
+            img = raw.convert("RGB")
+            w, h = img.size
+            if w < 400 or h < 300:
+                return False
+            stat = ImageStat.Stat(img)
+            avg_std = sum(stat.stddev) / 3.0
+            return avg_std > 4.0
     except Exception:
         return False
 
@@ -114,50 +127,63 @@ def capture_web_screenshot(
     """
     Capture a live desktop screenshot of a public website using our zero-dependency
     headless Chromium CDP script (remotion/capture_url.mjs).
-    Cached under work/cache/captures/<hash>.jpg for instant reuse.
+    Thread-safe per-URL lock + cached under work/cache/captures/<hash>.jpg.
     """
     url = _normalize_url(url_or_domain)
     if not url:
         return None
     cache_dir = CACHE_DIR / "captures"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cached_jpg = cache_dir / f"{_sha16(f'{url}|{width}x{height}|dark={dark_mode}')}.jpg"
-    if not force and cached_jpg.exists() and cached_jpg.stat().st_size > 15_000:
-        return cached_jpg
+    cache_key = _sha16(f"{url}|{width}x{height}|dark={dark_mode}")
+    cached_jpg = cache_dir / f"{cache_key}.jpg"
 
-    script = REPO_ROOT / "remotion" / "capture_url.mjs"
-    if not script.exists():
-        print("  [proof] capture_url.mjs not found.", flush=True)
-        return None
+    with _get_url_lock(cache_key):
+        if not force and cached_jpg.exists() and cached_jpg.stat().st_size > 15_000:
+            return cached_jpg
 
-    tmp_jpg = cache_dir / f"_tmp_{_sha16(url)}.jpg"
-    cmd = [
-        "node",
-        str(script),
-        f"--url={url}",
-        f"--out={tmp_jpg}",
-        f"--width={width}",
-        f"--height={height}",
-    ]
-    if dark_mode:
-        cmd.append("--dark")
-    try:
-        subprocess.run(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout_sec,
-            check=False,
-        )
-        if not tmp_jpg.exists() or not _is_non_blank_image(tmp_jpg):
-            tmp_jpg.unlink(missing_ok=True)
+        script = REPO_ROOT / "remotion" / "capture_url.mjs"
+        if not script.exists():
+            print("  [proof] capture_url.mjs not found.", flush=True)
             return None
-        tmp_jpg.replace(cached_jpg)
-        return cached_jpg
-    except Exception as e:
-        print(f"  [proof] Screenshot failed for {url}: {e}", flush=True)
-        tmp_jpg.unlink(missing_ok=True)
-        return None
+
+        tmp_jpg = cache_dir / f"_tmp_{cache_key}_{uuid.uuid4().hex[:6]}.jpg"
+        cmd = [
+            "node",
+            str(script),
+            f"--url={url}",
+            f"--out={tmp_jpg}",
+            f"--width={width}",
+            f"--height={height}",
+        ]
+        if dark_mode:
+            cmd.append("--dark")
+        try:
+            subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout_sec,
+                check=False,
+            )
+            if not tmp_jpg.exists() or not _is_non_blank_image(tmp_jpg):
+                try:
+                    tmp_jpg.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return None
+            shutil.copy2(tmp_jpg, cached_jpg)
+            try:
+                tmp_jpg.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return cached_jpg
+        except Exception as e:
+            print(f"  [proof] Screenshot failed for {url}: {e}", flush=True)
+            try:
+                tmp_jpg.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
 
 
 def fetch_hacker_news_proof(query: str, max_items: int = 4) -> dict | None:

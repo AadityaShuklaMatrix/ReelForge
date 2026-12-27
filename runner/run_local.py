@@ -42,7 +42,8 @@ def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manif
                 "durationFrames": tm["durationFrames"],
                 "clipDurationSec": tm["clipDurationSec"],
                 "calloutTriggerFrame": tm["calloutTriggerFrame"],
-                "media": media_manifest.get(sc.id, {"kind": "none", "src": None, "blurSrc": None}),
+                "itemTriggerFrames": tm.get("itemTriggerFrames", []),
+                "media": media_manifest.get(sc.id, {"kind": "none", "src": None, "blurSrc": None, "proofData": {}}),
             }
         )
     return {
@@ -50,6 +51,7 @@ def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manif
         "title": storyboard.title,
         "topic": storyboard.topic,
         "skin": storyboard.skin,
+        "canvasMode": storyboard.canvas_mode,
         "palette": storyboard.palette.model_dump(),
         "captionStyle": storyboard.caption_style.model_dump(),
         "transitionStyle": storyboard.transition_style,
@@ -83,17 +85,23 @@ def run_make(args: argparse.Namespace) -> int:
     template = TemplateJSON.model_validate_json(tpl_path.read_text(encoding="utf-8"))
     user_clips = [Path(c).resolve() for c in (args.clips or [])]
 
-    # 1. Storyboard planning
+    # 1. Storyboard planning (or reuse existing work/<job_id>/storyboard.json for fast re-renders)
     usage_records: list[dict] = []
-    sb, plan_usage = plan_storyboard(
-        template=template,
-        topic=args.topic,
-        job_id=args.job_id,
-        user_clips=user_clips,
-        max_ai_images=args.max_ai_images,
-        tweak_notes=args.tweak,
-    )
-    usage_records.append(summarize_usage("plan", DEFAULT_LLM_MODEL, plan_usage))
+    existing_sb = (WORK_DIR / args.job_id / "storyboard.json") if args.job_id else None
+    if args.reuse_storyboard and existing_sb and existing_sb.exists():
+        print(f"  [plan] Reusing saved storyboard -> {existing_sb}", flush=True)
+        sb = StoryboardJSON.model_validate_json(existing_sb.read_text(encoding="utf-8"))
+        usage_records.append(summarize_usage("plan", DEFAULT_LLM_MODEL, {}, cached=True))
+    else:
+        sb, plan_usage = plan_storyboard(
+            template=template,
+            topic=args.topic,
+            job_id=args.job_id,
+            user_clips=user_clips,
+            max_ai_images=args.max_ai_images,
+            tweak_notes=args.tweak,
+        )
+        usage_records.append(summarize_usage("plan", DEFAULT_LLM_MODEL, plan_usage))
     job_dir = WORK_DIR / sb.job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     sb_path = job_dir / "storyboard.json"
@@ -101,7 +109,13 @@ def run_make(args: argparse.Namespace) -> int:
 
     # 2. Audio + Exact Word Timings + SFX
     print("\n[Step 2/5] Audio TTS + Word Timings + SFX...", flush=True)
-    timeline = build_audio_and_timings(sb, job_dir=job_dir, workers=3, force=args.force_audio)
+    timeline = build_audio_and_timings(
+        sb,
+        job_dir=job_dir,
+        workers=3,
+        force=args.force_audio,
+        cached_audio_sig=args.cached_audio,
+    )
     usage_records.extend(timeline.get("usageRecords", []))
     scene_durs = {s["id"]: s["durationFrames"] / timeline["fps"] for s in timeline["scenes"]}
 
@@ -228,6 +242,8 @@ def main() -> int:
     p_mk.add_argument("--draft", action="store_true")
     p_mk.add_argument("--skip-qa", action="store_true")
     p_mk.add_argument("--force-audio", action="store_true")
+    p_mk.add_argument("--reuse-storyboard", action="store_true")
+    p_mk.add_argument("--cached-audio", default=None)
     p_mk.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
 
     args = parser.parse_args()

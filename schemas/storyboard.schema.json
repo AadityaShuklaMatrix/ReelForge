@@ -56,7 +56,7 @@
     "CalloutSpec": {
       "properties": {
         "label": {
-          "description": "Short 2-4 word pop badge, e.g. '3X FASTER' or 'FREE TOOL'.",
+          "description": "Short 2-4 word pop badge, e.g. '3X FASTER' or 'CTRL + SHIFT + T'.",
           "title": "Label",
           "type": "string"
         },
@@ -86,7 +86,8 @@
             "karaoke_pill",
             "box_pop",
             "bold_outline",
-            "clean_minimal"
+            "clean_minimal",
+            "minimal_dark_pill"
           ],
           "title": "Style",
           "type": "string"
@@ -107,13 +108,89 @@
         },
         "max_words_per_chunk": {
           "default": 3,
-          "maximum": 3,
+          "maximum": 4,
           "minimum": 1,
           "title": "Max Words Per Chunk",
           "type": "integer"
         }
       },
       "title": "CaptionStyle",
+      "type": "object"
+    },
+    "ChecklistDataSpec": {
+      "properties": {
+        "hero_banner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional large accent banner card above rows, e.g. 'Just start.'",
+          "title": "Hero Banner"
+        },
+        "numbered": {
+          "default": false,
+          "description": "Show circular 1, 2, 3 badges on rows.",
+          "title": "Numbered",
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ChecklistItemSpec"
+          },
+          "maxItems": 4,
+          "minItems": 2,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "ChecklistDataSpec",
+      "type": "object"
+    },
+    "ChecklistItemSpec": {
+      "properties": {
+        "label": {
+          "description": "Short row text, e.g. 'An app', 'You learn something', 'Viktor'.",
+          "title": "Label",
+          "type": "string"
+        },
+        "badge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional right-aligned status tag, e.g. 'No', 'Design', 'Code'.",
+          "title": "Badge"
+        },
+        "trigger_keyword": {
+          "default": "",
+          "description": "Single lowercase spoken word in narration that reveals this row.",
+          "title": "Trigger Keyword",
+          "type": "string"
+        },
+        "highlight": {
+          "default": false,
+          "description": "Accent-fill this row when revealed.",
+          "title": "Highlight",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "ChecklistItemSpec",
       "type": "object"
     },
     "FrameDataSpec": {
@@ -144,7 +221,7 @@
             }
           ],
           "default": null,
-          "description": "Optional small corner pill, e.g. 'LIVE DEMO' or '#1 PICK'.",
+          "description": "Optional small corner pill or bottom label, e.g. 'Aug 2024' or 'LIVE DEMO'.",
           "title": "Badge"
         }
       },
@@ -200,7 +277,14 @@
             "media",
             "framed_showcase",
             "stat_split",
-            "cta"
+            "cta",
+            "checklist",
+            "social_post",
+            "hacker_news",
+            "youtube_proof",
+            "stepper",
+            "contrast_pivot",
+            "search_cta"
           ],
           "title": "Type",
           "type": "string"
@@ -236,7 +320,7 @@
           "title": "Voice Style"
         },
         "headline": {
-          "description": "Punchy on-screen title/caption header (<= 48 chars).",
+          "description": "Punchy on-screen header (<= 46 chars). Wrap 1-3 key words in *asterisks* for inline accent highlight (e.g. 'Built in *3 hours*').",
           "title": "Headline",
           "type": "string"
         },
@@ -250,8 +334,34 @@
             }
           ],
           "default": null,
-          "description": "Short badge or kicker line (<= 36 chars).",
+          "description": "Short badge or kicker line (<= 34 chars).",
           "title": "Subtext"
+        },
+        "footnote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional tiny monospace editorial caption below the card, e.g. 'SOURCE: STARTER STORY'.",
+          "title": "Footnote"
+        },
+        "brand_icon": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional real brand logo key or domain, e.g. 'x', 'stripe', 'cursor', 'hackernews', 'youtube', 'github', 'cursor.directory'.",
+          "title": "Brand Icon"
         },
         "emphasis_words": {
           "description": "1-3 key words to emphasize in captions.",
@@ -267,7 +377,10 @@
             "motion_graphic",
             "stock_video",
             "ai_image",
-            "user_clip"
+            "user_clip",
+            "web_screenshot",
+            "hn_proof",
+            "youtube_proof"
           ],
           "title": "Media Source",
           "type": "string"
@@ -282,8 +395,21 @@
             }
           ],
           "default": null,
-          "description": "For stock_video: 2-4 word search query. For ai_image: crisp vertical 9:16 art prompt. For user_clip: filename or index.",
+          "description": "For web_screenshot: domain/URL (e.g. 'cursor.directory'). For hn_proof/youtube_proof: search query. For stock_video: 2-4 word visual query. For ai_image: 9:16 art prompt. For user_clip: filename.",
           "title": "Media Query"
+        },
+        "proof_banner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional crisp accent footer pill below a media/proof card, e.g. 'Cursor Directory \u00b7 3 hours' or '1,973 people on it'.",
+          "title": "Proof Banner"
         },
         "callout": {
           "anyOf": [
@@ -317,6 +443,50 @@
             }
           ],
           "default": null
+        },
+        "checklist_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChecklistDataSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "social_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SocialPostSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stepper_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepperDataSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "search_cta_data": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SearchCtaSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -329,10 +499,117 @@
       "title": "SceneSpec",
       "type": "object"
     },
+    "SearchCtaSpec": {
+      "properties": {
+        "url_to_type": {
+          "description": "Domain or URL typed live into the search bar, e.g. 'cursor.directory'.",
+          "title": "Url To Type",
+          "type": "string"
+        },
+        "guide_badge_num": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional hero number on accent footer, e.g. '37'.",
+          "title": "Guide Badge Num"
+        },
+        "guide_badge_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional short CTA line beside the number.",
+          "title": "Guide Badge Text"
+        }
+      },
+      "required": [
+        "url_to_type"
+      ],
+      "title": "SearchCtaSpec",
+      "type": "object"
+    },
+    "SocialPostSpec": {
+      "properties": {
+        "platform": {
+          "default": "x",
+          "enum": [
+            "x",
+            "linkedin",
+            "reddit"
+          ],
+          "title": "Platform",
+          "type": "string"
+        },
+        "author_name": {
+          "description": "Display name on the post card, e.g. 'Pontus Abrahamsson'.",
+          "title": "Author Name",
+          "type": "string"
+        },
+        "handle": {
+          "description": "Social handle, e.g. '@pontusab'.",
+          "title": "Handle",
+          "type": "string"
+        },
+        "body_lines": {
+          "description": "Short lines/bullets of the post.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "title": "Body Lines",
+          "type": "array"
+        },
+        "highlight_banner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional peach/accent metric strip at bottom, e.g. '1.1M views in 48 hours'.",
+          "title": "Highlight Banner"
+        },
+        "attach_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional real website URL to screenshot and embed inside the post card, e.g. 'cursor.directory'.",
+          "title": "Attach Url"
+        }
+      },
+      "required": [
+        "author_name",
+        "handle",
+        "body_lines"
+      ],
+      "title": "SocialPostSpec",
+      "type": "object"
+    },
     "StatDataSpec": {
       "properties": {
         "big_value": {
-          "description": "Short hero metric, e.g. '$3.2T', '94%', '10X'.",
+          "description": "Short hero metric, e.g. '$35K', '94%', '10X'.",
           "title": "Big Value",
           "type": "string"
         },
@@ -351,7 +628,7 @@
             }
           ],
           "default": null,
-          "description": "Optional left column label for split compare.",
+          "description": "Optional top/left card label.",
           "title": "Compare Left"
         },
         "compare_right": {
@@ -364,7 +641,7 @@
             }
           ],
           "default": null,
-          "description": "Optional right column label for split compare.",
+          "description": "Optional bottom/right card label.",
           "title": "Compare Right"
         },
         "compare_left_val": {
@@ -377,7 +654,7 @@
             }
           ],
           "default": null,
-          "description": "Optional left value.",
+          "description": "Optional top/left value.",
           "title": "Compare Left Val"
         },
         "compare_right_val": {
@@ -390,8 +667,72 @@
             }
           ],
           "default": null,
-          "description": "Optional right value.",
+          "description": "Optional bottom/right value.",
           "title": "Compare Right Val"
+        },
+        "chart_mode": {
+          "default": false,
+          "description": "Render an animated rising Stripe-style revenue/growth chart card.",
+          "title": "Chart Mode",
+          "type": "boolean"
+        },
+        "chart_brand": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional brand icon for chart header, e.g. 'stripe', 'x', 'youtube'.",
+          "title": "Chart Brand"
+        },
+        "chart_subtitle": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Small header label on chart, e.g. 'Monthly revenue'.",
+          "title": "Chart Subtitle"
+        },
+        "chart_date_range": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional small date label, e.g. 'Aug 2024 to Sept 2025'.",
+          "title": "Chart Date Range"
+        },
+        "chart_start_val": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Starting counter value on chart, e.g. '$523'.",
+          "title": "Chart Start Val"
+        },
+        "stack_mode": {
+          "default": false,
+          "description": "Render editorial stacked big-number blocks (e.g. '$500' white card + '3 hours' accent card).",
+          "title": "Stack Mode",
+          "type": "boolean"
         }
       },
       "required": [
@@ -399,6 +740,57 @@
         "label"
       ],
       "title": "StatDataSpec",
+      "type": "object"
+    },
+    "StepperDataSpec": {
+      "properties": {
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/StepperItemSpec"
+          },
+          "maxItems": 4,
+          "minItems": 2,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "title": "StepperDataSpec",
+      "type": "object"
+    },
+    "StepperItemSpec": {
+      "properties": {
+        "step_num": {
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Step Num",
+          "type": "integer"
+        },
+        "title": {
+          "description": "Short 1-2 word step label, e.g. 'Find', 'Copy', 'Paste'.",
+          "title": "Title",
+          "type": "string"
+        },
+        "trigger_keyword": {
+          "default": "",
+          "description": "Single lowercase spoken word in narration that reveals this step.",
+          "title": "Trigger Keyword",
+          "type": "string"
+        },
+        "highlight": {
+          "default": false,
+          "description": "Accent-fill the final/active step box.",
+          "title": "Highlight",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "step_num",
+        "title"
+      ],
+      "title": "StepperItemSpec",
       "type": "object"
     }
   },
@@ -441,6 +833,15 @@
       "title": "Skin",
       "type": "string"
     },
+    "canvas_mode": {
+      "default": "full_bleed",
+      "enum": [
+        "full_bleed",
+        "framed_paper"
+      ],
+      "title": "Canvas Mode",
+      "type": "string"
+    },
     "palette": {
       "$ref": "#/$defs/PaletteSpec"
     },
@@ -464,7 +865,7 @@
       "items": {
         "$ref": "#/$defs/SceneSpec"
       },
-      "maxItems": 9,
+      "maxItems": 14,
       "minItems": 3,
       "title": "Scenes",
       "type": "array"
