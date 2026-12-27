@@ -464,12 +464,14 @@ def classify_and_record_gemini_error(
         reason_type = "CREDIT_OR_BILLING"
         reason_msg = message[:220] or f"Gemini billing/credit/spend limit reached for '{model}'."
         until = now + (retry_delay_sec + 5.0 if retry_delay_sec else 3600.0)
-    elif any(k in combined for k in ("perday", "per_day", "daily", "rpd")):
+    elif any(k in combined for k in ("perday", "per_day", "daily", "rpd")) or (
+        retry_delay_sec is not None and retry_delay_sec >= 1800
+    ):
         reason_type = "RPD"
         reason_msg = (
             f"Daily request quota (RPD) reached for '{model}'. Resets at midnight Pacific Time."
         )
-        until = next_midnight_pacific_epoch(now)
+        until = (now + retry_delay_sec + 3.0) if (retry_delay_sec and retry_delay_sec >= 1800) else next_midnight_pacific_epoch(now)
     elif any(k in combined for k in ("token", "tpm")):
         reason_type = "TPM"
         wait_s = (retry_delay_sec + 3.0) if retry_delay_sec else 65.0

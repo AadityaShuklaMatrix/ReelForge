@@ -261,6 +261,11 @@ def test_rate_limit_guard_gemini_and_stock() -> None:
         assert err_rpd is not None and err_rpd.reason_type == "RPD"
         assert err_rpd.blocked_until_epoch > now + 60
 
+        # 2b. Long retryDelay (>= 30m, e.g. until midnight PT) also classifies as RPD
+        body_long = json.dumps({"error": {"code": 429, "message": "Please retry in 49000s"}})
+        err_long = classify_and_record_gemini_error("gemini-3.8-flash-lite-tts", 429, {}, body_long, state_path=sp, now_epoch=now)
+        assert err_long is not None and err_long.reason_type == "RPD"
+
         # 3. Pixabay X-RateLimit-Remaining: 0 triggers immediate cooldown
         record_stock_headers("pixabay", "pixabay", {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "42"}, state_path=sp)
         pix_blocked = False

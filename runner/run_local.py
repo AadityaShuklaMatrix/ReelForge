@@ -230,13 +230,20 @@ def run_make(args: argparse.Namespace) -> int:
 
 def run_remake(args: argparse.Namespace) -> int:
     """Download a reference Reel URL (or local MP4), extract its TemplateJSON + topic, and remake it end-to-end."""
-    vid_path = download_reel(args.url) if args.url else Path(args.video).resolve()
-    print("\n[Step 0/5] Analyzing reference video (style + topic)...", flush=True)
-    tpl, tpl_path, _an_usage, meta = analyze_video_with_meta(
-        video_path=vid_path,
-        notes=args.notes,
-        template_id=args.template_id,
-    )
+    if args.reuse_template:
+        tpl_path = Path(args.reuse_template).resolve()
+        tpl = TemplateJSON.model_validate_json(tpl_path.read_text(encoding="utf-8"))
+        meta_path = REPO_ROOT / "work" / "cache" / "analyze_meta" / f"{tpl.id}.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        print(f"\n[Step 0/5] Reusing analyzed template -> {tpl_path.name}", flush=True)
+    else:
+        vid_path = download_reel(args.url) if args.url else Path(args.video).resolve()
+        print("\n[Step 0/5] Analyzing reference video (style + topic)...", flush=True)
+        tpl, tpl_path, _an_usage, meta = analyze_video_with_meta(
+            video_path=vid_path,
+            notes=args.notes,
+            template_id=args.template_id,
+        )
     topic = args.topic.strip() if args.topic else meta.get("detected_topic", "").strip()
     if not topic:
         raise RuntimeError("Could not detect topic from reference video; pass --topic explicitly.")
@@ -300,6 +307,7 @@ def main() -> int:
     rm_src = p_rm.add_mutually_exclusive_group(required=True)
     rm_src.add_argument("--url", help="Instagram Reel or YouTube Short URL")
     rm_src.add_argument("--video", help="Path to local reference MP4")
+    rm_src.add_argument("--reuse-template", help="Reuse an already-analyzed TemplateJSON + analyze_meta sidecar")
     p_rm.add_argument("--notes", default="")
     p_rm.add_argument("--template-id", default=None)
     p_rm.add_argument("--topic", default="", help="Optional custom topic override (defaults to detected reference topic)")

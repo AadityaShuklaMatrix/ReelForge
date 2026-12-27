@@ -40,6 +40,7 @@ def download_reel(url: str, out_dir: Path | None = None, force: bool = False) ->
         "yt-dlp",
         "--no-playlist",
         "--no-warnings",
+        "--no-progress",
         "--merge-output-format", "mp4",
         "-o", out_tpl,
     ]
@@ -51,9 +52,9 @@ def download_reel(url: str, out_dir: Path | None = None, force: bool = False) ->
     print(f"  [download] Downloading reference video ({slug}) via yt-dlp...", flush=True)
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
-        err_msg = (proc.stderr or proc.stdout or "").strip()
+        err_msg = "\n".join(x.strip() for x in (proc.stderr, proc.stdout) if x and x.strip())
         raise RuntimeError(
-            f"yt-dlp failed to download {url}:\n{err_msg[:500]}\n"
+            f"yt-dlp failed to download {url}:\n{err_msg[-900:]}\n"
             "Tip: If Instagram asks for login/rate-limits, set IG_COOKIES_FILE or pass a local --video MP4."
         )
 
