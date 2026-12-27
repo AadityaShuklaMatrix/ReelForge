@@ -8,7 +8,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import random
 import re
 import time
 import urllib.error
@@ -18,6 +17,14 @@ from typing import TypeVar
 
 from google import genai
 from pydantic import BaseModel
+
+from runner.rate_limit import (
+    RateLimitExceededError,
+    check_before_request,
+    classify_and_record_gemini_error,
+    record_gemini_spend,
+    record_request,
+)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -93,54 +100,75 @@ def get_sdk_client(api_key: str | None = None) -> genai.Client:
 
 
 def call_interactions_rest(payload: dict, api_key: str | None = None, timeout_sec: int = 75) -> dict:
-    """POST to Gemini Interactions API with exponential backoff and automatic fallback on 503 overload."""
+    """
+    POST to Gemini Interactions API with fail-fast rate-limit & credit enforcement.
+    - Checks persisted cooldowns & daily spend cap BEFORE touching the network.
+    - On HTTP 429 / 402 / quota or billing errors: records exact cooldown & raises
+      RateLimitExceededError IMMEDIATELY (zero blind waiting/retrying!).
+    - On transient 503 overload only: tries 1 quick fallback switch (never hangs).
+    """
     key = api_key or get_api_key()
     cur_payload = dict(payload)
     last_err: Exception | None = None
-    for attempt in range(6):
+
+    for attempt in range(2):
+        model = str(cur_payload.get("model") or DEFAULT_LLM_MODEL)
+        bucket = f"gemini:{model}"
+        check_before_request(bucket=bucket, provider="gemini")
+
         body = json.dumps(cur_payload).encode("utf-8")
         req = urllib.request.Request(
             INTERACTIONS_URL,
             data=body,
             headers={"Content-Type": "application/json", "x-goog-api-key": key},
         )
+        record_request(bucket=bucket, window_sec=65)
         try:
             with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read().decode("utf-8"))
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                rec = summarize_usage("api", model, usage, cached=False)
+                record_gemini_spend(rec["est_paid_usd"])
+            return data
         except urllib.error.HTTPError as e:
             err_body = ""
             try:
-                err_body = e.read().decode("utf-8", errors="replace")[:500]
+                err_body = e.read().decode("utf-8", errors="replace")[:8192]
             except Exception:
                 pass
-            if e.code == 429 and "limit: 0" in err_body.lower():
-                raise RuntimeError(f"Gemini API HTTP 429 (zero quota on current tier): {err_body}") from e
-            if e.code in (429, 500, 502, 503, 504) and attempt < 5:
-                if e.code == 503 and cur_payload.get("model") == DEFAULT_LLM_MODEL and attempt >= 1:
-                    print(f"  [gemini] {DEFAULT_LLM_MODEL} overloaded (503), switching to {FALLBACK_LLM_MODEL}...", flush=True)
+            rl_err = classify_and_record_gemini_error(
+                model=model,
+                status_code=e.code,
+                headers=e.headers,
+                body_text=err_body,
+            )
+            if rl_err is not None:
+                raise rl_err from e
+
+            # Only retry ONCE on transient 503 server overload (not rate-limit/quota)
+            if e.code == 503 and attempt == 0:
+                if model == DEFAULT_LLM_MODEL and FALLBACK_LLM_MODEL != model:
+                    print(f"  [gemini] {model} overloaded (503), switching once to {FALLBACK_LLM_MODEL}...", flush=True)
                     cur_payload["model"] = FALLBACK_LLM_MODEL
-                m_retry = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", err_body, re.I)
-                if m_retry:
-                    wait_s = float(m_retry.group(1)) + 2.0
                 else:
-                    wait_s = (10 if e.code == 429 else 4) * (attempt + 1) + random.uniform(0.5, 1.5)
-                print(f"  [gemini] HTTP {e.code}, retrying in {wait_s:.1f}s...", flush=True)
-                time.sleep(wait_s)
-                last_err = RuntimeError(f"HTTP {e.code}: {err_body}")
+                    print(f"  [gemini] HTTP 503 transient overload on {model}, retrying once in 3s...", flush=True)
+                    time.sleep(3.0)
+                last_err = RuntimeError(f"HTTP {e.code}: {err_body[:400]}")
                 continue
-            raise RuntimeError(f"Gemini API HTTP {e.code}: {err_body}") from e
+            raise RuntimeError(f"Gemini API HTTP {e.code}: {err_body[:600]}") from e
         except (urllib.error.URLError, TimeoutError) as e:
-            if attempt < 5:
-                if cur_payload.get("model") == DEFAULT_LLM_MODEL and attempt >= 1:
-                    print(f"  [gemini] {DEFAULT_LLM_MODEL} timed out, switching to {FALLBACK_LLM_MODEL}...", flush=True)
+            if attempt == 0:
+                if cur_payload.get("model") == DEFAULT_LLM_MODEL and FALLBACK_LLM_MODEL != DEFAULT_LLM_MODEL:
+                    print(f"  [gemini] {DEFAULT_LLM_MODEL} timed out, switching once to {FALLBACK_LLM_MODEL}...", flush=True)
                     cur_payload["model"] = FALLBACK_LLM_MODEL
-                wait_s = 4 * (attempt + 1)
-                print(f"  [gemini] Network/timeout ({e}), retrying in {wait_s}s...", flush=True)
-                time.sleep(wait_s)
+                else:
+                    print(f"  [gemini] Network/timeout ({e}), retrying once in 3s...", flush=True)
+                    time.sleep(3.0)
                 last_err = e
                 continue
             raise
-    raise RuntimeError(f"Gemini API failed after retries: {last_err}")
+    raise RuntimeError(f"Gemini API failed: {last_err}")
 
 
 def extract_output_text(resp: dict) -> str:
@@ -237,11 +265,28 @@ def generate_structured(
     raise RuntimeError("Unreachable")
 
 
-def upload_video_and_wait(video_path: Path, api_key: str | None = None, poll_sec: float = 2.0):
-    """Upload a video via Gemini Files API and poll until ACTIVE."""
+def upload_video_and_wait(
+    video_path: Path,
+    api_key: str | None = None,
+    poll_sec: float = 2.0,
+    max_wait_sec: float = 120.0,
+):
+    """Upload a video via Gemini Files API and poll until ACTIVE (with timeout & rate-limit guard)."""
+    check_before_request(bucket="gemini:files_api", provider="gemini")
     client = get_sdk_client(api_key)
     print(f"  [files] Uploading {video_path.name} ({video_path.stat().st_size / 1e6:.2f} MB)...", flush=True)
-    uploaded = client.files.upload(file=str(video_path))
+    record_request(bucket="gemini:files_api", window_sec=65)
+    try:
+        uploaded = client.files.upload(file=str(video_path))
+    except Exception as e:
+        code = getattr(e, "code", None) or getattr(e, "status_code", None)
+        if code in (429, 402, 403) or "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
+            rl = classify_and_record_gemini_error("files_api", int(code or 429), {}, str(e))
+            if rl is not None:
+                raise rl from e
+        raise
+
+    t0 = time.time()
     while True:
         info = client.files.get(name=uploaded.name)
         state = str(getattr(info, "state", "")).upper()
@@ -250,6 +295,8 @@ def upload_video_and_wait(video_path: Path, api_key: str | None = None, poll_sec
             return client, info
         if "FAILED" in state:
             raise RuntimeError(f"Gemini file processing failed for {video_path.name}: {info}")
+        if time.time() - t0 > max_wait_sec:
+            raise TimeoutError(f"Gemini file processing timed out after {max_wait_sec:.0f}s for {video_path.name}")
         time.sleep(poll_sec)
 
 

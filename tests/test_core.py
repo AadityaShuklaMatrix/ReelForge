@@ -201,6 +201,76 @@ def test_editorial_proof_scene_defaults() -> None:
     assert by_id["scta"].search_cta_data is not None
 
 
+def test_rate_limit_guard_gemini_and_stock() -> None:
+    import tempfile
+    import time as _time
+    from runner.rate_limit import (
+        RateLimitExceededError,
+        check_before_request,
+        classify_and_record_gemini_error,
+        record_stock_headers,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        sp = Path(tmp) / "rl.json"
+        now = _time.time()
+
+        # 1. Gemini RPM 429 with RetryInfo -> immediate cooldown, blocks until passed, then auto-clears
+        body_rpm = json.dumps({
+            "error": {
+                "code": 429,
+                "message": "Quota exceeded",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}],
+                    },
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "45s"},
+                ],
+            }
+        })
+        err = classify_and_record_gemini_error("gemini-3.8-flash-lite-tts", 429, {}, body_rpm, state_path=sp, now_epoch=now)
+        assert err is not None and err.reason_type == "RPM"
+        assert 45 <= err.blocked_until_epoch - now <= 52
+
+        blocked = False
+        try:
+            check_before_request("gemini:gemini-3.8-flash-lite-tts", "gemini", state_path=sp, now_epoch=now + 10)
+        except RateLimitExceededError as caught:
+            blocked = True
+            assert caught.reason_type == "RPM"
+        assert blocked, "Should refuse call while cooldown is active"
+
+        # After cooldown expires, should allow again cleanly!
+        check_before_request("gemini:gemini-3.8-flash-lite-tts", "gemini", state_path=sp, now_epoch=now + 60)
+
+        # 2. Gemini Daily RPD -> blocks until midnight Pacific Time (hours, not 60s)
+        body_rpd = json.dumps({
+            "error": {
+                "code": 429,
+                "message": "Daily quota exceeded",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}],
+                    }
+                ],
+            }
+        })
+        err_rpd = classify_and_record_gemini_error("gemini-3.5-flash-lite", 429, {}, body_rpd, state_path=sp, now_epoch=now)
+        assert err_rpd is not None and err_rpd.reason_type == "RPD"
+        assert err_rpd.blocked_until_epoch > now + 60
+
+        # 3. Pixabay X-RateLimit-Remaining: 0 triggers immediate cooldown
+        record_stock_headers("pixabay", "pixabay", {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "42"}, state_path=sp)
+        pix_blocked = False
+        try:
+            check_before_request("pixabay", "pixabay", state_path=sp)
+        except RateLimitExceededError:
+            pix_blocked = True
+        assert pix_blocked, "Pixabay should pause when X-RateLimit-Remaining reaches 0"
+
+
 if __name__ == "__main__":
     test_ai_image_cap_enforced()
     test_user_clip_assignment_no_blind_repeat()
@@ -208,4 +278,5 @@ if __name__ == "__main__":
     test_caption_chunks_no_overlaps_or_bleed()
     test_template_roundtrip()
     test_editorial_proof_scene_defaults()
-    print("ALL 6 CORE TESTS PASSED!")
+    test_rate_limit_guard_gemini_and_stock()
+    print("ALL 7 CORE TESTS PASSED!")

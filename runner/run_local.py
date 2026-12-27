@@ -15,14 +15,20 @@ import sys
 import time
 from pathlib import Path
 
-from runner.analyze import analyze_video
+from runner.analyze import analyze_video_with_meta
 from runner.audio import build_audio_and_timings, mix_final_video
+from runner.download import download_reel
 from runner.gemini_client import DEFAULT_LLM_MODEL, summarize_usage
 from runner.media import prepare_all_media
 from runner.models import StoryboardJSON, TemplateJSON
 from runner.plan import plan_storyboard
 from runner.preflight import check_final_mp4, check_pre_render
 from runner.qa import run_contact_sheet_qa
+from runner.rate_limit import (
+    RateLimitExceededError,
+    format_status_report,
+    write_last_stop_file,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORK_DIR = REPO_ROOT / "work"
@@ -222,12 +228,56 @@ def run_make(args: argparse.Namespace) -> int:
     return 0 if tech_qa["passed"] else 1
 
 
+def run_remake(args: argparse.Namespace) -> int:
+    """Download a reference Reel URL (or local MP4), extract its TemplateJSON + topic, and remake it end-to-end."""
+    vid_path = download_reel(args.url) if args.url else Path(args.video).resolve()
+    print("\n[Step 0/5] Analyzing reference video (style + topic)...", flush=True)
+    tpl, tpl_path, _an_usage, meta = analyze_video_with_meta(
+        video_path=vid_path,
+        notes=args.notes,
+        template_id=args.template_id,
+    )
+    topic = args.topic.strip() if args.topic else meta.get("detected_topic", "").strip()
+    if not topic:
+        raise RuntimeError("Could not detect topic from reference video; pass --topic explicitly.")
+    key_pts = meta.get("detected_key_points") or []
+    tweak_parts = []
+    if key_pts and not args.topic:
+        tweak_parts.append(
+            "Reference key facts to cover accurately in our own fresh voice: "
+            + " | ".join(str(p) for p in key_pts[:7])
+        )
+    if args.tweak:
+        tweak_parts.append(args.tweak.strip())
+    combined_tweak = " ".join(tweak_parts)
+
+    make_ns = argparse.Namespace(
+        template=str(tpl_path),
+        topic=topic,
+        job_id=args.job_id or f"remake_{tpl.id}",
+        clips=args.clips,
+        max_ai_images=args.max_ai_images,
+        tweak=combined_tweak,
+        music=args.music,
+        draft=args.draft,
+        skip_qa=args.skip_qa,
+        force_audio=args.force_audio,
+        reuse_storyboard=args.reuse_storyboard,
+        cached_audio=args.cached_audio,
+        concurrency=args.concurrency,
+    )
+    print(f"  [remake] Template: {tpl_path.name} | Topic: {topic}", flush=True)
+    return run_make(make_ns)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="ReelForge Phase 1 Local CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_an = sub.add_parser("analyze", help="Analyze a reference Reel MP4 into a TemplateJSON")
-    p_an.add_argument("--video", required=True)
+    p_an = sub.add_parser("analyze", help="Analyze a reference Reel MP4 or URL into a TemplateJSON")
+    an_src = p_an.add_mutually_exclusive_group(required=True)
+    an_src.add_argument("--video", help="Path to local reference MP4")
+    an_src.add_argument("--url", help="Instagram Reel or YouTube Short URL")
     p_an.add_argument("--notes", default="")
     p_an.add_argument("--id", default=None)
 
@@ -246,11 +296,43 @@ def main() -> int:
     p_mk.add_argument("--cached-audio", default=None)
     p_mk.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
 
+    p_rm = sub.add_parser("remake", help="End-to-end blind remake from a reference URL or local MP4")
+    rm_src = p_rm.add_mutually_exclusive_group(required=True)
+    rm_src.add_argument("--url", help="Instagram Reel or YouTube Short URL")
+    rm_src.add_argument("--video", help="Path to local reference MP4")
+    p_rm.add_argument("--notes", default="")
+    p_rm.add_argument("--template-id", default=None)
+    p_rm.add_argument("--topic", default="", help="Optional custom topic override (defaults to detected reference topic)")
+    p_rm.add_argument("--job-id", default=None)
+    p_rm.add_argument("--clips", nargs="*", default=[])
+    p_rm.add_argument("--max-ai-images", type=int, default=2)
+    p_rm.add_argument("--tweak", default="")
+    p_rm.add_argument("--music", default=None)
+    p_rm.add_argument("--draft", action="store_true")
+    p_rm.add_argument("--skip-qa", action="store_true")
+    p_rm.add_argument("--force-audio", action="store_true")
+    p_rm.add_argument("--reuse-storyboard", action="store_true")
+    p_rm.add_argument("--cached-audio", default=None)
+    p_rm.add_argument("--concurrency", type=int, default=8 if sys.platform == "win32" else 6)
+
+    sub.add_parser("limits", help="Show active API rate-limit cooldowns, stock windows, and daily Gemini spend")
+
     args = parser.parse_args()
-    if args.cmd == "analyze":
-        analyze_video(Path(args.video).resolve(), notes=args.notes, template_id=args.id)
-        return 0
-    return run_make(args)
+    try:
+        if args.cmd == "limits":
+            print(format_status_report())
+            return 0
+        if args.cmd == "analyze":
+            vid_path = download_reel(args.url) if args.url else Path(args.video).resolve()
+            analyze_video_with_meta(vid_path, notes=args.notes, template_id=args.id)
+            return 0
+        if args.cmd == "remake":
+            return run_remake(args)
+        return run_make(args)
+    except RateLimitExceededError as rl_err:
+        write_last_stop_file(rl_err)
+        print(rl_err.format_banner(), file=sys.stderr, flush=True)
+        return 42
 
 
 if __name__ == "__main__":

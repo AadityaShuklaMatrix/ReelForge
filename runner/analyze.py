@@ -15,6 +15,9 @@ import tempfile
 import time
 from pathlib import Path
 
+from pydantic import BaseModel, Field
+
+from runner.download import download_reel
 from runner.gemini_client import (
     DEFAULT_LLM_MODEL,
     delete_file_safe,
@@ -25,6 +28,21 @@ from runner.models import TemplateJSON
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = REPO_ROOT / "templates"
+ANALYZE_META_DIR = REPO_ROOT / "work" / "cache" / "analyze_meta"
+
+
+class AnalyzeBundle(BaseModel):
+    template: TemplateJSON = Field(
+        description="Reusable topic-agnostic TemplateJSON capturing ONLY style, pacing, visual layout, captions, and audio feel."
+    )
+    detected_topic: str = Field(
+        description="Concise 1-sentence description of the specific topic/story covered in this reference video (saved ONLY in local metadata for blind remakes, never inside TemplateJSON)."
+    )
+    detected_key_points: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description="3-7 concrete facts, names, URLs, numbers, or steps mentioned in this reference video.",
+    )
 
 ANALYZE_SYSTEM_PROMPT = """You are an elite short-form video director and Reverse-Engineering analyst for Instagram Reels & YouTube Shorts.
 Watch the reference vertical video carefully (both visuals and audio/speech pacing) and extract a COMPACT, REUSABLE TemplateJSON blueprint that lets us recreate the same style, hook psychology, cut pacing, visual skin, canvas mode, caption energy, and audio profile on ANY completely different topic.
@@ -94,6 +112,23 @@ def analyze_video(
     out_path: Path | None = None,
     model: str = DEFAULT_LLM_MODEL,
 ) -> tuple[TemplateJSON, Path, dict]:
+    tpl, target, usage, _meta = analyze_video_with_meta(
+        video_path=video_path,
+        notes=notes,
+        template_id=template_id,
+        out_path=out_path,
+        model=model,
+    )
+    return tpl, target, usage
+
+
+def analyze_video_with_meta(
+    video_path: Path,
+    notes: str = "",
+    template_id: str | None = None,
+    out_path: Path | None = None,
+    model: str = DEFAULT_LLM_MODEL,
+) -> tuple[TemplateJSON, Path, dict, dict]:
     if not video_path.exists():
         raise FileNotFoundError(f"Reference video not found: {video_path}")
 
@@ -103,26 +138,29 @@ def analyze_video(
         client, uploaded = upload_video_and_wait(proxy_path)
     try:
         user_prompt = (
-            "Analyze this reference Reel/Short and produce the reusable TemplateJSON.\n"
+            "Analyze this reference Reel/Short and produce the AnalyzeBundle JSON.\n"
+            "- Put ONLY the reusable, topic-agnostic style blueprint inside `template`.\n"
+            "- Put the reference video's specific topic & concrete facts/URLs/numbers inside `detected_topic` and `detected_key_points`.\n"
             f"User focus notes: {notes.strip() if notes.strip() else '(none provided)'}\n"
             "Pay special attention to: first 2-3 seconds hook pattern, average cut rhythm, "
-            "caption styling & placement, color palette, and vocal pacing/energy."
+            "caption styling & placement, color palette, canvas mode, and vocal pacing/energy."
         )
         content = [
             {"type": "video", "uri": uploaded.uri, "mime_type": uploaded.mime_type or "video/mp4"},
             {"type": "text", "text": user_prompt},
         ]
         print(f"  [analyze] Running {model} structured analysis...", flush=True)
-        tpl, usage = generate_structured(
+        bundle, usage = generate_structured(
             input_content=content,
-            schema_cls=TemplateJSON,
+            schema_cls=AnalyzeBundle,
             system_instruction=ANALYZE_SYSTEM_PROMPT,
             model=model,
-            timeout_sec=60,
+            timeout_sec=75,
         )
     finally:
         delete_file_safe(client, uploaded.name)
 
+    tpl = bundle.template
     if template_id:
         tpl.id = slugify(template_id)
     else:
@@ -135,24 +173,36 @@ def analyze_video(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(tpl.model_dump_json(indent=2), encoding="utf-8")
 
+    meta = {
+        "template_id": tpl.id,
+        "source_video": str(video_path),
+        "detected_topic": bundle.detected_topic,
+        "detected_key_points": bundle.detected_key_points,
+    }
+    ANALYZE_META_DIR.mkdir(parents=True, exist_ok=True)
+    (ANALYZE_META_DIR / f"{tpl.id}.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
     dt = time.time() - t0
     print(f"  [analyze] DONE in {dt:.1f}s -> {target}", flush=True)
     if usage:
         print(f"  [analyze] Token usage: {json.dumps(usage)}", flush=True)
-    return tpl, target, usage
+    return tpl, target, usage, meta
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Extract a reusable TemplateJSON from a reference Reel MP4.")
-    parser.add_argument("--video", required=True, help="Path to local reference MP4")
+    parser = argparse.ArgumentParser(description="Extract a reusable TemplateJSON from a reference Reel MP4 or URL.")
+    src_grp = parser.add_mutually_exclusive_group(required=True)
+    src_grp.add_argument("--video", help="Path to local reference MP4")
+    src_grp.add_argument("--url", help="Instagram Reel or YouTube Short URL to download & analyze")
     parser.add_argument("--notes", default="", help="Optional focus notes (e.g. 'learn hook, pacing, captions')")
     parser.add_argument("--id", default=None, help="Optional override for template id")
     parser.add_argument("--out", default=None, help="Optional explicit output path for TemplateJSON")
     parser.add_argument("--model", default=DEFAULT_LLM_MODEL, help=f"Gemini model (default: {DEFAULT_LLM_MODEL})")
     args = parser.parse_args()
 
+    vid_path = download_reel(args.url) if args.url else Path(args.video).resolve()
     tpl, out_file, _ = analyze_video(
-        video_path=Path(args.video).resolve(),
+        video_path=vid_path,
         notes=args.notes,
         template_id=args.id,
         out_path=Path(args.out).resolve() if args.out else None,

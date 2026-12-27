@@ -20,6 +20,8 @@ import json
 import shutil
 import subprocess
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,6 +37,13 @@ from runner.proof import (
     fetch_hacker_news_proof,
     fetch_social_avatar,
     fetch_youtube_proof,
+)
+from runner.rate_limit import (
+    RateLimitExceededError,
+    check_before_request,
+    record_http_rate_limit,
+    record_request,
+    record_stock_headers,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -145,22 +154,68 @@ def _download_valid_image(url: str, dst: Path) -> bool:
         return False
 
 
+SEARCH_CACHE_TTL_SEC = 24 * 3600
+
+
+def _load_search_cache(provider: str, q_clean: str) -> dict | None:
+    p = CACHE_DIR / "search_cache" / f"{provider}_{sha16(q_clean.lower())}.json"
+    if not p.exists():
+        return None
+    try:
+        if time.time() - p.stat().st_mtime > SEARCH_CACHE_TTL_SEC:
+            return None
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _save_search_cache(provider: str, q_clean: str, data: dict) -> None:
+    p = CACHE_DIR / "search_cache" / f"{provider}_{sha16(q_clean.lower())}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data), encoding="utf-8")
+
+
 def fetch_pixabay_video(query: str, api_key: str, used_urls: set[str], lock: threading.Lock) -> Path | None:
-    """Tier 1: Free Pixabay Videos API (optional PIXABAY_API_KEY)."""
+    """Tier 1: Free Pixabay Videos API (100 req/60s limit, 24h search cache + X-RateLimit header guard)."""
     q_clean = query.strip()[:60] or "abstract technology"
     cache_dir = CACHE_DIR / "stock_pixabay"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-        {"key": api_key, "q": q_clean, "per_page": 8, "safesearch": "true"}
-    )
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=18) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as e:
-        print(f"  [media] Pixabay lookup failed for '{q_clean}': {e}", flush=True)
-        return None
+    data = _load_search_cache("pixabay", q_clean)
+    if data is None:
+        try:
+            check_before_request(bucket="pixabay", provider="pixabay")
+        except RateLimitExceededError as rl:
+            print(
+                f"  [rate-limit] Pixabay paused ({rl.reason_type}, retry after {rl.retry_at_str}) -> skipping Pixabay.",
+                flush=True,
+            )
+            return None
+
+        url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
+            {"key": api_key, "q": q_clean, "per_page": 8, "safesearch": "true"}
+        )
+        record_request(bucket="pixabay", window_sec=65)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=18) as resp:
+                record_stock_headers("pixabay", "pixabay", resp.headers, default_window_sec=65.0)
+                data = json.loads(resp.read().decode("utf-8"))
+            _save_search_cache("pixabay", q_clean, data)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                body = e.read().decode("utf-8", errors="replace")[:200]
+                rl = record_http_rate_limit("pixabay", "pixabay", e.headers, body, default_wait_sec=65.0)
+                print(
+                    f"  [rate-limit] Pixabay 429 hit ({rl.reason_type}, retry after {rl.retry_at_str}) -> pausing Pixabay.",
+                    flush=True,
+                )
+                return None
+            print(f"  [media] Pixabay lookup failed for '{q_clean}': HTTP {e.code}", flush=True)
+            return None
+        except Exception as e:
+            print(f"  [media] Pixabay lookup failed for '{q_clean}': {e}", flush=True)
+            return None
 
     for hit in data.get("hits", []):
         vids = hit.get("videos", {})
@@ -188,21 +243,46 @@ def fetch_pixabay_video(query: str, api_key: str, used_urls: set[str], lock: thr
 
 
 def fetch_coverr_video(query: str, api_key: str, used_urls: set[str], lock: threading.Lock) -> Path | None:
-    """Tier 2: Free Coverr Videos API (optional COVERR_API_KEY)."""
+    """Tier 2: Free Coverr Videos API (50 req/hr limit, 24h search cache + strict hourly guard)."""
     q_clean = query.strip()[:60] or "technology"
     cache_dir = CACHE_DIR / "stock_coverr"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    url = "https://api.coverr.co/videos?" + urllib.parse.urlencode(
-        {"query": q_clean, "page_size": 6, "urls": "true", "api_key": api_key}
-    )
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=18) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as e:
-        print(f"  [media] Coverr lookup failed for '{q_clean}': {e}", flush=True)
-        return None
+    data = _load_search_cache("coverr", q_clean)
+    if data is None:
+        try:
+            check_before_request(bucket="coverr", provider="coverr")
+        except RateLimitExceededError as rl:
+            print(
+                f"  [rate-limit] Coverr paused ({rl.reason_type}, retry after {rl.retry_at_str}) -> skipping Coverr.",
+                flush=True,
+            )
+            return None
+
+        url = "https://api.coverr.co/videos?" + urllib.parse.urlencode(
+            {"query": q_clean, "page_size": 6, "urls": "true", "api_key": api_key}
+        )
+        record_request(bucket="coverr", window_sec=3605)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=18) as resp:
+                record_stock_headers("coverr", "coverr", resp.headers, default_window_sec=3600.0)
+                data = json.loads(resp.read().decode("utf-8"))
+            _save_search_cache("coverr", q_clean, data)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                body = e.read().decode("utf-8", errors="replace")[:200]
+                rl = record_http_rate_limit("coverr", "coverr", e.headers, body, default_wait_sec=3600.0)
+                print(
+                    f"  [rate-limit] Coverr 429 hit ({rl.reason_type}, retry after {rl.retry_at_str}) -> pausing Coverr.",
+                    flush=True,
+                )
+                return None
+            print(f"  [media] Coverr lookup failed for '{q_clean}': HTTP {e.code}", flush=True)
+            return None
+        except Exception as e:
+            print(f"  [media] Coverr lookup failed for '{q_clean}': {e}", flush=True)
+            return None
 
     for hit in data.get("hits", []):
         urls = hit.get("urls") or {}
@@ -496,6 +576,14 @@ def prepare_scene_media(
                 _, usage = generate_ai_image(prompt=prompt, out_path=img_cache, aspect_ratio="9:16")
                 usage_records.append(summarize_usage(f"ai_image:{scene.id}", DEFAULT_IMAGE_MODEL, usage, cached=False))
                 ok = True
+            except RateLimitExceededError as rl:
+                if rl.reason_type in ("CREDIT_OR_BILLING", "DAILY_SPEND_CAP"):
+                    raise
+                print(
+                    f"  [rate-limit] AI image skipped for '{scene.id}' ({rl.reason_type}, retry after {rl.retry_at_str}); using free stock.",
+                    flush=True,
+                )
+                ok = False
             except Exception as e:
                 print(f"  [media] AI image unavailable for '{scene.id}' ({str(e)[:120]}); trying free stock.", flush=True)
                 ok = False
