@@ -1,6 +1,6 @@
 # ReelForge Agent Rules (`AGENTS.md`)
 
-Read `CONTEXT.md` first at the start of every session to understand the current architecture, verified results, and next milestone. Keep `CONTEXT.md` short (<60 lines) and updated after every finished milestone.
+Read `CONTEXT.md` and `KNOWN_BUGS.md` first at the start of every session to understand the current architecture, verified results, open bugs, and next milestone. Keep `CONTEXT.md` short (<60 lines) and updated after every finished milestone.
 
 ## 1. Communication & Engineering Principles
 - **Plain English first:** Explain plans, changes, why a plan is good, and tradeoffs in everyday language (put technical names in parentheses only where helpful).

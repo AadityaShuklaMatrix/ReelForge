@@ -11,17 +11,19 @@ Low-cost, low-token automated Instagram Reels & YouTube Shorts factory: watches 
 - `runner/media.py` — 8-worker parallel media prep (`entity_photo`, `portrait_trio`, Smart Proof, `user_clip` slicing, 4-tier Pexels-free stock waterfall).
 - `runner/audio.py` + `runner/edge_tts_ws.py` — Cached `gemini-3.8-flash-lite-tts` + verified synchronous \$0 Edge Neural backup (`5/5` voices) + `gemini-transcribe-1` + word-locked triggers + procedural SFX + FFmpeg `-14 LUFS` mixer.
 - `runner/rate_limit.py` — Fail-fast quota, RPM/RPD, stock-window, and daily spend guard (exit `42`).
-- `runner/run_local.py` — Unified CLI (`analyze`, `make`, `remake`, `limits`) with parallel Audio + Media, `--stills-only`, `--draft`, `--reuse-storyboard`, `--reuse-template`.
-- `remotion/` — Dual-world Remotion engine (Editorial Card + Cinema Documentary scenes, OFL `Anton` + `EBGaramond-Italic` fonts, cached Webpack bundle).
-- `.github/workflows/` — Cloud workflows (`ci.yml`, `analyze.yml`, `generate.yml`) for remote testing & rendering on `ubuntu-latest`.
+- `runner/run_local.py` — Unified CLI (`analyze`, `make`, `remake`, `limits`) with CPU-clamped `default_concurrency()`, parallel Audio + Media, `--stills-only`, `--draft`, `--reuse-storyboard`, `--reuse-template`.
+- `remotion/` — Dual-world Remotion engine (Editorial Card + Cinema Documentary scenes, OFL `Anton` + `EBGaramond-Italic` fonts, cached Webpack bundle, CPU-clamped concurrency).
+- `.github/workflows/` — Cloud workflows (`ci.yml`, `analyze.yml`, `generate.yml`) for remote testing & rendering on `ubuntu-latest`; `generate.yml` uploads hybrid local-render artifacts (`render_props.json`, audio WAVs, audio cache, staged media).
+- `KNOWN_BUGS.md` — Prioritized bug tracker (15 issues: Critical #1–#5 → High #6–#10 → Medium #11–#14 → Low #15) with exact files, live findings, and planned fixes.
 
 ## Verified Live Results
 - **Editorial Case-Study:** `cursor_dir_v2.mp4` (`43.37s`, Vision QA `9/10`).
-- **Cinema Documentary:** `ig_DhZJfjgTyS6_v2.mp4` (`56.0s`, `1080×1920`, `27.5 fps` render in `61s`, real portraits + ticker + lit article + mystery reveal, Vision QA `9/10`).
-- **Core unit tests + Remotion TypeScript check passing.**
+- **Cinema Documentary:** `ig_DhZJfjgTyS6_v2.mp4` (`56.0s`, `1080×1920`, `27.5 fps` render in `61s`, Vision QA `9/10`).
+- **GitHub Actions End-to-End (PR #1):** `headless_chrome_test.mp4` (`27.07s`, `1080×1920`, `5.1 MB`, `1m 49s` cold run / `63.1s` pipeline, `~$0.015`, Tech QA passed, Vision QA `9/10`; run `52167438282`).
+- **10/10 core unit tests + Remotion TypeScript check passing.**
 
 ## Next Steps
-- Push to GitHub remote so the repo can be developed & tested remotely from Antigravity mobile and GitHub Actions.
-- Add `runner/storage.py` (Cloudflare R2 upload) so GitHub Actions publishes public/signed MP4 URLs.
-- Build Cloudflare Worker + D1 + R2 + Telegram Bot (`/learn`, `/templates`, `/make`, Approve/Regenerate/Tweak buttons).
-- Add mood-tagged music library in R2 + auto-publish (YouTube Shorts & Instagram Reels) + D1 performance loop.
+- Fix `KNOWN_BUGS.md` **Batch 1 (Critical #1–#5)**: `--draft` QA resolution check, Audio/Media duration safety, 404/bot screenshot guard, Stripe/chart/stat hallucinations, and caption pre-flight limits.
+- Fix **Batch 2 (High #6–#10)**: Vision QA grid/patch drift, `120px` right safe zones, zero-Gemini `--tts-provider edge`, richer `MediaScene` cards, and `work/cache/` persistence in GitHub Actions.
+- Fix **Batch 3 (Medium/Low #11–#15)**: regenerate stale schemas + template `visual_grammar` + Remotion wiring, planner token reduction, alignment/portrait checks, and cleanup.
+- Phase 2: add `runner/storage.py` (Cloudflare R2 upload), Cloudflare Worker + D1 + R2 + Telegram Bot, mood-tagged music library, and auto-publish loop.
