@@ -44,7 +44,9 @@ python -m runner.run_local make --template templates/cinema_tech_expose_v2.json 
 This repository is ready for **Google Antigravity Remote Agents** (develop & test from your phone via **From GitHub repo…**) and **GitHub Actions** (`.github/workflows/`):
 - **CI (`ci.yml`):** Auto-runs Python unit tests and Remotion TypeScript checks on every push.
 - **Analyze Reel (`analyze.yml`):** Run from the GitHub app/web to extract a new `TemplateJSON` from any URL.
-- **Generate Reel (`generate.yml`):** Run from the GitHub app/web in `stills-only`, `draft`, or `full` mode and download the rendered `stills_grid.jpg` and `1080×1920` MP4 directly from the workflow artifacts.
+- **Generate Reel (`generate.yml`):** Run from the GitHub app/web in `stills-only`, `draft`, or `full` mode. Concurrency is automatically clamped to the runner's CPU core count (`--concurrency "$(nproc)"`, PR #1). Artifacts (`reelforge-output-*`) include the rendered `stills_grid.jpg` and MP4 plus hybrid re-render inputs (`render_props.json`, `audio/*.wav`, `work/cache/audio/*`, and `remotion/public/media/**`) so you can tweak visuals and re-render locally without re-calling Gemini.
+
+> **Known Issues & Roadmap:** See [`KNOWN_BUGS.md`](KNOWN_BUGS.md) for the prioritized list of open bugs (Critical #1–#5 through Low #15), root causes, live test findings, and planned fixes.
 
 ### Required GitHub Repository Secrets
 Add these under **Settings → Secrets and variables → Actions**:
