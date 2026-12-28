@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import subprocess
 import sys
 import time
@@ -34,6 +35,11 @@ from runner.rate_limit import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORK_DIR = REPO_ROOT / "work"
 REMOTION_DIR = REPO_ROOT / "remotion"
+
+
+def default_concurrency() -> int:
+    cap = 10 if sys.platform == "win32" else 6
+    return max(1, min(cap, os.cpu_count() or 4))
 
 
 def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manifest: dict) -> dict:
@@ -70,13 +76,14 @@ def build_render_payload(storyboard: StoryboardJSON, timeline: dict, media_manif
     }
 
 
-def run_remotion_node(props_path: Path, out_dir: Path, stills_only: bool = False, with_stills: bool = False, draft: bool = False, concurrency: int = 6) -> None:
+def run_remotion_node(props_path: Path, out_dir: Path, stills_only: bool = False, with_stills: bool = False, draft: bool = False, concurrency: int = 4) -> None:
+    eff_conc = max(1, min(int(concurrency), os.cpu_count() or 4))
     cmd = [
         "node",
         str(REMOTION_DIR / "render_all.mjs"),
         f"--props={props_path}",
         f"--out-dir={out_dir}",
-        f"--concurrency={concurrency}",
+        f"--concurrency={eff_conc}",
     ]
     if stills_only:
         cmd.append("--stills-only")
@@ -330,7 +337,7 @@ def main() -> int:
     p_mk.add_argument("--reuse-storyboard", action="store_true")
     p_mk.add_argument("--cached-audio", default=None)
     p_mk.add_argument("--tts-provider", choices=["auto", "gemini", "edge"], default="auto")
-    p_mk.add_argument("--concurrency", type=int, default=10 if sys.platform == "win32" else 6)
+    p_mk.add_argument("--concurrency", type=int, default=default_concurrency())
 
     p_rm = sub.add_parser("remake", help="End-to-end blind remake from a reference URL or local MP4")
     rm_src = p_rm.add_mutually_exclusive_group(required=True)
@@ -352,7 +359,7 @@ def main() -> int:
     p_rm.add_argument("--reuse-storyboard", action="store_true")
     p_rm.add_argument("--cached-audio", default=None)
     p_rm.add_argument("--tts-provider", choices=["auto", "gemini", "edge"], default="auto")
-    p_rm.add_argument("--concurrency", type=int, default=10 if sys.platform == "win32" else 6)
+    p_rm.add_argument("--concurrency", type=int, default=default_concurrency())
 
     sub.add_parser("limits", help="Show active API rate-limit cooldowns, stock windows, and daily Gemini spend")
 

@@ -111,7 +111,7 @@ jobs:
           INPUT_TWEAK: ${{ github.event.inputs.tweak || github.event.client_payload.tweak }}
           INPUT_SKIP_QA: ${{ github.event.inputs.skip_qa || github.event.client_payload.skip_qa }}
         run: |
-          ARGS=(--template "$INPUT_TEMPLATE" --topic "$INPUT_TOPIC" --tts-provider "$INPUT_TTS" --concurrency 6)
+          ARGS=(--template "$INPUT_TEMPLATE" --topic "$INPUT_TOPIC" --tts-provider "$INPUT_TTS" --concurrency "$(nproc)")
           if [ -n "$INPUT_JOB_ID" ]; then ARGS+=(--job-id "$INPUT_JOB_ID"); fi
           if [ -n "$INPUT_TWEAK" ]; then ARGS+=(--tweak "$INPUT_TWEAK"); fi
           if [ "$INPUT_MODE" = "stills-only" ]; then ARGS+=(--stills-only); fi
@@ -129,6 +129,10 @@ jobs:
             work/*/exports/stills_grid.jpg
             work/*/result.json
             work/*/storyboard.json
+            work/*/render_props.json
+            work/*/audio/*.wav
+            work/cache/audio/*
+            remotion/public/media/**
             work/last_rate_limit.json
           if-no-files-found: ignore
           retention-days: 14
